@@ -20,15 +20,17 @@ const PLAINTEXT_MAGIC = 'BOP0';
 /**
  * Serialises and seals one store, or returns null instead of allocating past `limit` bytes.
  *
- * `encrypt` is the sealing function (or null when the OS offers no key). `plaintext` writes raw JSON for
- * a development harness and is ignored when `packaged` is true.
+ * `encrypt` is the sealing function (or null when the OS offers no key) and may be **async** — which
+ * is what the OS key store is since Electron 45 (`safeStorage.encryptStringAsync`) and what Bop passes
+ * from the main process now. A synchronous function works just the same; the codec awaits either.
+ * `plaintext` writes raw JSON for a development harness and is ignored when `packaged` is true.
  */
-function encodeSettings(value, { limit, encrypt = null, plaintext = false, packaged = false } = {}) {
+async function encodeSettings(value, { limit, encrypt = null, plaintext = false, packaged = false } = {}) {
   const json = JSON.stringify(value);
   const bytes = Buffer.byteLength(json, 'utf8');
   if (bytes > limit) return null;
   if (plaintext === true && packaged !== true) return { payload: Buffer.from(json, 'utf8'), bytes, sealed: false };
-  if (encrypt) return { payload: encrypt(json), bytes, sealed: true };
+  if (encrypt) return { payload: await encrypt(json), bytes, sealed: true };
   return {
     payload: Buffer.concat([Buffer.from(PLAINTEXT_MAGIC, 'utf8'), Buffer.from(json, 'utf8')]),
     bytes,
@@ -39,12 +41,12 @@ function encodeSettings(value, { limit, encrypt = null, plaintext = false, packa
 /**
  * Reads a store back. Returns null when the file cannot be read with the rules the build is allowed to
  * use: a release build never reads raw JSON either, so a plaintext file is only ever read by the harness
- * that asked for it.
+ * that asked for it. `decrypt` may be async, for the same reason `encrypt` may.
  */
-function decodeSettings(raw, { decrypt = null, plaintext = false, packaged = false } = {}) {
+async function decodeSettings(raw, { decrypt = null, plaintext = false, packaged = false } = {}) {
   if (raw.slice(0, 4).toString('utf8') === PLAINTEXT_MAGIC) return raw.slice(4).toString('utf8');
   if (plaintext === true && packaged !== true) return raw.toString('utf8');
-  return decrypt ? decrypt(raw) : null;
+  return decrypt ? await decrypt(raw) : null;
 }
 
 module.exports = { encodeSettings, decodeSettings, PLAINTEXT_MAGIC };

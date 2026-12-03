@@ -17,6 +17,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const renderer = path.join(__dirname, '..', 'src', 'renderer');
 const html = fs.readFileSync(path.join(renderer, 'index.html'), 'utf8');
 const script = fs.readFileSync(path.join(renderer, 'app.js'), 'utf8');
+const i18n = fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n.js'), 'utf8');
 
 function space(id, extra) {
   return {
@@ -61,9 +62,16 @@ function snapshot(overrides) {
     watchWhileRunning: true,
     messageSound: true,
     keepPagesAlive: true,
+    globalHotkey: true,
+    globalHotkeyRegistered: true,
+    update: { mode: 'dev', version: '', url: '', notes: '', checkedAt: 0, error: '' },
     startAtLogin: true,
     liveLimit: 5,
-    liveLimits: [3, 5, 8, 0],
+    liveLimits: [1, 2, 3, 5, 8, 0],
+    appSpaces: {
+      currentId: 'main', currentName: 'Main', mainId: 'main', nameMax: 40, root: 'C:/tmp/Bop',
+      spaces: [{ id: 'main', name: 'Main', createdAt: 0, current: true, dir: 'C:/tmp/Bop' }],
+    },
     sleeping: [],
     notesUiEnabled: false,
     notesSyncRunning: false,
@@ -88,6 +96,9 @@ async function loadDashboard(state) {
   const preferences = [];
   const deleted = [];
   const added = [];
+  const opened = [];
+  const checks = [];
+  const purged = [];
   const hostAnswers = [];
   let hostHandler = null;
   const bridge = new Proxy({}, {
@@ -97,6 +108,9 @@ async function loadDashboard(state) {
       if (key === 'setPreference') return async (name, value) => { preferences.push([name, value]); return { ok: true }; };
       if (key === 'deleteSpace') return async (id) => { deleted.push(id); return { ok: true }; };
       if (key === 'addSpace') return async (request) => { added.push(request); return { ok: true, id: 'C' }; };
+      if (key === 'openSpace') return async (id) => { opened.push(id); return { ok: true }; };
+      if (key === 'checkUpdates') return async () => { checks.push(true); return { ok: true, mode: 'dev' }; };
+      if (key === 'purgeCaches') return async () => { purged.push(true); return { ok: true, freedBytes: 3 * 1048576, removedFiles: 12 }; };
       if (key === 'respondHostPermission') return async (requestId, allow) => { hostAnswers.push([requestId, allow]); return { ok: true }; };
       if (key === 'onHostRequest') return (handler) => { hostHandler = handler; };
       if (key === 'onChanged' || key === 'onFocusSpace' || key === 'onReminder') return () => {};
@@ -105,9 +119,11 @@ async function loadDashboard(state) {
   });
   dom.window.bop = bridge;
   dom.window.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+  // index.html loads the catalog first; without it every t() would fall back to raw keys.
+  dom.window.eval(i18n);
   dom.window.eval(script);
   await settle();
-  return { dom, preferences, deleted, added, hostAnswers, host: (request) => hostHandler(request), errors };
+  return { dom, preferences, deleted, added, opened, checks, purged, hostAnswers, host: (request) => hostHandler(request), errors };
 }
 
 async function settle() {
@@ -131,7 +147,7 @@ test('the live-page control offers every limit and marks the one in force', asyn
   try {
     await show(dom, 'settings');
     const limits = [...dom.window.document.querySelectorAll('[data-live-limit]')].map((button) => button.dataset.liveLimit);
-    assert.deepStrictEqual(limits, ['3', '5', '8', '0']);
+    assert.deepStrictEqual(limits, ['1', '2', '3', '5', '8', '0']);
     assert.strictEqual(dom.window.document.querySelector('[data-live-limit="3"]').className, 'primary');
     assert.strictEqual(dom.window.document.querySelector('[data-live-limit="5"]').className, 'ghost');
     // The choice has to be readable, not just clickable: which pages are asleep right now.
@@ -246,6 +262,93 @@ test('a blocked sign-in host is asked about, and the answer is sent back to main
     assert.deepStrictEqual(errors, []);
   } finally {
     dom.window.close();
+  }
+});
+
+test('Ctrl+K is a jump list: type to filter, Enter opens exactly that space', async () => {
+  const { dom, opened, errors } = await loadDashboard(snapshot());
+  try {
+    dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const input = dom.window.document.querySelector('#quick-input');
+    assert.ok(input, 'the jump list opens over the hub');
+    input.value = 'account b';
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await settle();
+    const rows = [...dom.window.document.querySelectorAll('#quick-list [data-pick]')];
+    assert.deepEqual(rows.map((row) => row.dataset.pick), ['B'], 'the filter narrows to one space');
+    input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settle();
+    assert.deepEqual(opened, ['B'], 'Enter opens the highlighted space');
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('the quick hotkey is a setting: the button shows it and turning it off goes through the preference', async () => {
+  const { dom, preferences } = await loadDashboard(snapshot());
+  try {
+    await show(dom, 'settings');
+    const button = dom.window.document.querySelector('#toggle-hotkey');
+    assert.ok(button, 'the hotkey row is in the startup card');
+    click(dom, '#toggle-hotkey');
+    await settle();
+    assert.deepEqual(preferences.at(-1), ['globalHotkey', false]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('the hub speaks Vietnamese when the language says so', async () => {
+  const { dom, errors } = await loadDashboard(snapshot({ language: 'vi' }));
+  try {
+    const text = dom.window.document.getElementById('main').textContent + dom.window.document.getElementById('nav').textContent;
+    assert.match(text, /Khong gian|Không gian/, 'the sidebar speaks Vietnamese');
+    await show(dom, 'settings');
+    assert.match(dom.window.document.getElementById('main').textContent, /Cài đặt/, 'and so does the settings page');
+    assert.match(dom.window.document.getElementById('main').textContent, /Ngôn ngữ/, 'with the language row itself');
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('the Updates card says what the build is, and checking goes through the main process', async () => {
+  const { dom, checks, errors } = await loadDashboard(snapshot());
+  try {
+    await show(dom, 'settings');
+    assert.match(dom.window.document.getElementById('main').textContent, /Development build/, 'a dev build says so instead of pretending');
+    click(dom, '#check-updates');
+    await settle();
+    assert.deepEqual(checks, [true], 'the button reached the main process');
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('the Settings card promises no cache is kept after Bop closes, and the button clears them now', async () => {
+  const standing = await loadDashboard(snapshot({ cacheBudgetMb: 64 }));
+  try {
+    await show(standing.dom, 'settings');
+    assert.match(standing.dom.window.document.getElementById('main').textContent, /every cache is thrown away when Bop closes/);
+    click(standing.dom, '#purge-caches');
+    await settle();
+    assert.deepStrictEqual(standing.purged, [true]);
+    assert.deepStrictEqual(standing.errors, []);
+  } finally {
+    standing.dom.window.close();
+  }
+
+  const after = await loadDashboard(snapshot({ purge: { at: 1, freedBytes: 3 * 1048576, removedFiles: 12 } }));
+  try {
+    await show(after.dom, 'settings');
+    // The row reports what the last purge freed, so "nothing is kept" is a fact on screen and not a slogan.
+    assert.match(after.dom.window.document.getElementById('main').textContent, /3 MB cleared just now/);
+    assert.deepStrictEqual(after.errors, []);
+  } finally {
+    after.dom.window.close();
   }
 });
 

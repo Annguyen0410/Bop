@@ -311,20 +311,27 @@ function openTarget(space) {
 }
 
 const DEFAULT_SLOTS = ['A', 'B'];
-/** Bumped when a stored file needs a one-time repair on read; see [normalize]. */
-const STATE_VERSION = 6;
-/** The version that lowered the default live-page budget from five pages to three; see [DEFAULT_LIVE_LIMIT]. */
-const LIVE_LIMIT_VERSION = 5;
+/**
+ * Bumped when a stored file needs a one-time repair on read; see [normalize]. Must stay at or above
+ * every repair gate below — a file whose version falls under a gate is "repaired" on read, and a gate
+ * above this number would therefore throw the user's own choice away on every single launch.
+ */
+const STATE_VERSION = 8;
+/** The version that lowered the default live-page budget to one page; see [DEFAULT_LIVE_LIMIT]. */
+const LIVE_LIMIT_VERSION = 7;
 /** The version that moved mailboxes off the legacy mobile build; see [defaultPhoneLayout]. */
 const MAIL_LAYOUT_VERSION = 6;
 const BUBBLE_VERSION = 3;
 /** The version that introduced per-kind layouts; a file older than this gets its layout repaired once. */
 const LAYOUT_VERSION = 2;
+/** The version that lowered the default HTTP-cache budget to 64 MB; see [DEFAULT_CACHE_BUDGET_MB]. */
+const CACHE_BUDGET_VERSION = 8;
 const DEFAULT_WATCH_MINUTES = 10;
 const MIN_WATCH_MINUTES = 1;
 const MAX_WATCH_MINUTES = 720;
 const MAX_PHRASE = 80;
-const CACHE_BUDGET_MB = [256, 512, 1024];
+const CACHE_BUDGET_MB = [64, 128, 256, 512];
+const DEFAULT_CACHE_BUDGET_MB = 64;
 
 /**
  * A space asks for the *phone* layout by default. The pane Bop gives a space is narrow on purpose —
@@ -528,10 +535,18 @@ function defaultState() {
     // Space pages keep their timers and sockets at full rate while they sit in the background pane;
     // see [spaceView] for what that trades against.
     keepPagesAlive: true,
+    // One key on the keyboard brings the hub up wherever the user is (Ctrl+Alt+B / ⌘+Alt+B). A global
+    // shortcut is taken from the system, so it is a setting: off means Bop never claims the combo, and
+    // a combo another application already owns is simply not taken.
+    globalHotkey: true,
+    // The hub's own language. 'system' follows the operating system (Vietnamese systems get the vi
+    // catalog, everything else keeps the English source strings); the choice is one of 'system', 'en',
+    // 'vi'. See src/i18n.js.
+    language: 'system',
     monitorState: {}, // Unread metadata only. Never titles, sender names or message contents.
     sleeping: [], // Spaces the live-page cap has released; see [spacesToSleep].
     liveLimit: DEFAULT_LIVE_LIMIT,
-    cacheBudgetMb: 512,
+    cacheBudgetMb: DEFAULT_CACHE_BUDGET_MB,
     notesEnabled: false,
     notesToken: '',
     notes: [],
@@ -702,18 +717,26 @@ function rememberLoaded(state, id) {
  * cap is what stops that growth; the oldest pages go back to sleep instead of accumulating. Cookies,
  * logins and watch fingerprints stay on disk, so waking a space logs back into the same account.
  *
- * The default is three, measured on this machine with the app's own budget check: 4 live pages held
- * 1123 MB across 11 processes, 3 live pages 1032 MB across 10, so each sleeping page returns roughly
- * 90 MB and one process. Three is also the smallest offered budget that still lets a user keep two social
- * accounts and one task panel listening at the same time, which is the shape this app is bought for.
+ * The budget counts the pages *nobody is watching*. A watched space is the app's own duty — a sleeping
+ * page cannot be read — so it never sleeps (below) and it cannot be a page the budget spends either:
+ * counting it would make other pages sleep because of it. Measured on the live harness on 2026-11-30:
+ * one watched page being re-read evicted the very page the launch had just restored. The default is
+ * therefore "one ordinary page + every watched space", and that is also what the restore queue brings
+ * back.
  *
- * A file written before [LIVE_LIMIT_VERSION] carries the old default of five, and the old default is not
+ * The default is one page — the one the user is looking at. Measured on this machine with the app's own
+ * budget check: 4 live pages held 1123 MB across 11 processes, 3 live pages 1032 MB across 10, so each
+ * sleeping page returns roughly 90 MB and one process; one page hands back about three times that
+ * compared with the four-page build. A user who wants two or three panels side by side says so once in
+ * Settings: two, three, five, eight and "all of them" are all still there.
+ *
+ * A file written before [LIVE_LIMIT_VERSION] carries the old default, and the old default is not
  * a choice the user made — so it is repaired once, exactly like the bubble switch in the same function.
  *
  * 0 means "never sleep anything", for a machine with memory to spare.
  */
-const DEFAULT_LIVE_LIMIT = 3;
-const LIVE_LIMITS = [3, 5, 8, 0];
+const DEFAULT_LIVE_LIMIT = 1;
+const LIVE_LIMITS = [1, 2, 3, 5, 8, 0];
 
 function liveLimitOf(state) {
   const stored = state && state.liveLimit;
@@ -727,7 +750,7 @@ function setLiveLimit(state, limit) {
 
 function setCacheBudget(state, megabytes) {
   const wanted = Number(megabytes);
-  return { ...state, cacheBudgetMb: CACHE_BUDGET_MB.includes(wanted) ? wanted : 512 };
+  return { ...state, cacheBudgetMb: CACHE_BUDGET_MB.includes(wanted) ? wanted : DEFAULT_CACHE_BUDGET_MB };
 }
 
 /**
@@ -741,8 +764,15 @@ function spacesToSleep(state, options) {
   const settings = options || {};
   const limit = settings.limit == null ? liveLimitOf(state) : Number(settings.limit);
   if (!Number.isFinite(limit) || limit <= 0) return [];
+  const isWatched = (id) => {
+    const space = accountFor(state, id);
+    return Boolean(space && space.watch && space.watch.enabled === true);
+  };
   const loaded = [...new Set(state.loadedSlots || [])];
-  const surplus = loaded.length - limit;
+  // A watched page is the app's own duty and is never a victim below — so it cannot be a page the
+  // budget spends either. Counting it would let one background check evict the page the user restored
+  // (measured on the live harness, 2026-11-30); the budget bounds the pages nobody is watching.
+  const surplus = loaded.filter((id) => !isWatched(id)).length - limit;
   if (surplus <= 0) return [];
   const keep = settings.keepId || null;
   return loaded
@@ -844,6 +874,8 @@ function normalize(raw) {
     bubble: version >= BUBBLE_VERSION ? raw.bubble !== false : true,
     startAtLogin: raw.startAtLogin !== false,
     keepPagesAlive: raw.keepPagesAlive !== false,
+    globalHotkey: raw.globalHotkey !== false,
+    language: ['system', 'en', 'vi'].includes(raw.language) ? raw.language : 'system',
     bubblePrefs: normalizeBubblePrefs(raw.bubblePrefs),
     watchWhileRunning: raw.watchWhileRunning !== false,
     messageSound: raw.messageSound !== false,
@@ -855,7 +887,11 @@ function normalize(raw) {
     // The budget that shipped before [LIVE_LIMIT_VERSION] was five for every file, whether or not that
     // was ever chosen, so an older file is moved to the new default once and owns the number from then on.
     liveLimit: version >= LIVE_LIMIT_VERSION && LIVE_LIMITS.includes(raw.liveLimit) ? raw.liveLimit : DEFAULT_LIVE_LIMIT,
-    cacheBudgetMb: CACHE_BUDGET_MB.includes(Number(raw.cacheBudgetMb)) ? Number(raw.cacheBudgetMb) : 512,
+    // The same repair for the HTTP-cache budget: the old 512 MB default was written into every file
+    // whether or not anyone chose it, and disk is exactly what this budget exists to bound. A file from
+    // the current version carries the user's own choice and keeps it.
+    cacheBudgetMb: version >= CACHE_BUDGET_VERSION && CACHE_BUDGET_MB.includes(Number(raw.cacheBudgetMb))
+      ? Number(raw.cacheBudgetMb) : DEFAULT_CACHE_BUDGET_MB,
     notesEnabled: raw.notesEnabled === true,
     notesToken: typeof raw.notesToken === 'string' && /^[a-f0-9]{64}$/i.test(raw.notesToken) ? raw.notesToken : '',
     notes: allNotes.filter((note) => note.deletedAt <= 0),
@@ -930,6 +966,8 @@ module.exports = {
   liveLimitOf,
   setLiveLimit,
   CACHE_BUDGET_MB,
+  CACHE_BUDGET_VERSION,
+  DEFAULT_CACHE_BUDGET_MB,
   setCacheBudget,
   spacesToSleep,
   markSleeping,

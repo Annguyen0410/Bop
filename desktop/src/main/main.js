@@ -3,7 +3,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const {
-  app, BaseWindow, WebContentsView, BrowserWindow, ipcMain, screen, session,
+  app, BaseWindow, WebContentsView, BrowserWindow, globalShortcut, ipcMain, screen, session,
   shell, Tray, Menu, dialog, nativeImage, safeStorage, Notification, nativeTheme, clipboard,
 } = require('electron');
 
@@ -22,6 +22,13 @@ const monitorHealth = require('./monitor-health.js');
 const autostart = require('./autostart.js');
 const portableJanitor = require('./portable-janitor.js');
 const storageBudget = require('./cache-budget.js');
+const engineCaches = require('./engine-caches.js');
+const updates = require('./update-check.js');
+// The tray and its menus speak the user's language too — the same catalog the dashboard draws from.
+const i18n = require('../i18n.js');
+const t = (text, vars) => i18n.t(text, vars);
+const appSpaces = require('./app-spaces.js');
+const { spawn } = require('node:child_process');
 const threads = require('./threads.js');
 const { AccountMonitor, titleMonitoredKind } = require('./message-monitor.js');
 const notesSync = require('./notes-sync.js');
@@ -167,9 +174,30 @@ if (SMOKE || LIVE_CHECK) {
   }
 }
 
-// One Bop per profile. A second copy would fight over the same settings file and draw a second bubble on
-// the same desktop — and with "start Bop when I sign in" on, clicking the app while it is already running
-// is the normal thing to do, so the second launch hands its request to the running copy instead. A smoke
+// Parallel app spaces — several complete Bop profiles side by side, the way a parallel-space tool
+// clones an app beside the original. Each app space is its own `userData` directory, and everything
+// that makes a profile a profile (the settings file, the `persist:` cookie jars, the notes store)
+// hangs off `userData`, so isolation is structural rather than a rule every feature has to remember.
+// The main app space is the directory Bop has always used, so an existing install keeps every login
+// and simply becomes the app space named "Main". Verification runs never touch the registry.
+const APP_SPACE_ROOT = app.getPath('userData');
+const APP_SPACE = SMOKE || LIVE_CHECK
+  ? { id: appSpaces.MAIN_ID, name: appSpaces.MAIN_NAME, dir: APP_SPACE_ROOT, requestedId: null, requestedMissing: false }
+  : appSpaces.resolve(APP_SPACE_ROOT, process.argv, process.env);
+if (!SMOKE && !LIVE_CHECK) {
+  if (path.resolve(APP_SPACE.dir) !== path.resolve(APP_SPACE_ROOT)) app.setPath('userData', APP_SPACE.dir);
+  // A plain launch goes straight into the last app space used; this is what makes that true next time.
+  appSpaces.markUsed(APP_SPACE_ROOT, APP_SPACE.id);
+  if (APP_SPACE.requestedMissing) {
+    console.warn(`[bop] no app space named ${APP_SPACE.requestedId}; opened ${APP_SPACE.name} instead`);
+  }
+}
+
+// One Bop per app space. A second copy would fight over the same settings file and draw a second
+// bubble on the same desktop — and with "start Bop when I sign in" on, clicking the app while it is
+// already running is the normal thing to do, so the second launch hands its request to the running
+// copy instead. The lock is taken per `userData` path (see app-spaces.js), so a *different* app space
+// is a different instance and runs beside this one — which is the whole point of the feature. A smoke
 // run never takes the lock, so verification can always run next to a Bop the user has open.
 const singleInstance = SMOKE || LIVE_CHECK ? true : app.requestSingleInstanceLock();
 if (!singleInstance) {
@@ -212,19 +240,37 @@ const SETTINGS_MAX_BYTES = 1_000_000;
 
 const settingsCodec = require('./settings-codec.js');
 
-function decodeSettings(raw) {
+/**
+ * Whether the OS key store can seal the settings, asked **once** at start-up.
+ *
+ * Electron 45 deprecated the synchronous spellings (`isEncryptionAvailable`, `encryptString`,
+ * `decryptString`) in favour of async ones, because the first use of the key store may talk to the
+ * system's own keychain and must not block the main process. The synchronous API is on its way out of
+ * Electron, and this app pins Electron exactly — so the stores are sealed through
+ * `encryptStringAsync` / `decryptStringAsync` now, and the answer to "is there a key" is cached here
+ * instead of being asked (and warned about) on every read and write.
+ */
+let encryptionAvailable = false;
+
+async function decodeSettings(raw) {
   return settingsCodec.decodeSettings(raw, {
-    decrypt: safeStorage.isEncryptionAvailable() ? (payload) => safeStorage.decryptString(payload) : null,
+    decrypt: encryptionAvailable ? async (payload) => {
+      let opened = await safeStorage.decryptStringAsync(payload);
+      // The key store rotated its key underneath the file: decrypt once more with the new key so the
+      // next save is written with it (see `shouldReEncrypt` in Electron's docs).
+      if (opened.shouldReEncrypt) opened = await safeStorage.decryptStringAsync(payload);
+      return opened.result;
+    } : null,
     plaintext: LIVE_CHECK,
     packaged: app.isPackaged,
   });
 }
 
 /** Serialises and seals one store. Returns null instead of allocating past [limit] bytes. */
-function encodeSettings(value, limit) {
+async function encodeSettings(value, limit) {
   return settingsCodec.encodeSettings(value, {
     limit,
-    encrypt: safeStorage.isEncryptionAvailable() ? (json) => safeStorage.encryptString(json) : null,
+    encrypt: encryptionAvailable ? (json) => safeStorage.encryptStringAsync(json) : null,
     plaintext: LIVE_CHECK,
     packaged: app.isPackaged,
   });
@@ -254,7 +300,7 @@ let notesRestoreWarning = null;
 /** Counters behind the diagnostics surface; never anything the user typed. */
 const persistenceStats = { saves: 0, settingsBytes: 0, noteWrites: 0, noteBytes: 0 };
 
-function readNotesStore() {
+async function readNotesStore() {
   let raw;
   try {
     raw = fs.readFileSync(notesStorePath());
@@ -262,7 +308,7 @@ function readNotesStore() {
     return { status: 'missing' };
   }
   try {
-    const decoded = decodeSettings(raw);
+    const decoded = await decodeSettings(raw);
     const parsed = decoded ? JSON.parse(decoded) : null;
     if (parsed && Array.isArray(parsed.notes)) {
       return { status: 'ok', notes: parsed.notes, tombstones: Array.isArray(parsed.noteTombstones) ? parsed.noteTombstones : [] };
@@ -273,14 +319,14 @@ function readNotesStore() {
   }
 }
 
-function loadSettings() {
+async function loadSettings() {
   try {
     const raw = fs.readFileSync(settingsPath());
     if (raw.length > NOTES_MAX_STORAGE_BYTES + 65_536) return spaces.defaultState();
-    const decoded = decodeSettings(raw);
+    const decoded = await decodeSettings(raw);
     if (!decoded || Buffer.byteLength(decoded, 'utf8') > NOTES_MAX_STORAGE_BYTES) return spaces.defaultState();
     const normalized = spaces.normalize(JSON.parse(decoded));
-    const store = readNotesStore();
+    const store = await readNotesStore();
     if (store.status === 'ok') {
       const notesSync = require('./notes-sync.js');
       const all = notesSync.mergeNotesIncludingDeleted([], [...store.notes, ...store.tombstones]);
@@ -311,7 +357,23 @@ function loadSettings() {
   }
 }
 
+/**
+ * One queued write at a time.
+ *
+ * The store is sealed through the key store's async API since Electron 45, so writes are serialised
+ * through [saveQueue]: two saves can never interleave in the same file, and the body reads the
+ * *current* state when its turn comes, which is what a save has always meant. Callers that do not need
+ * the answer can leave the returned promise alone — the write happens either way — while a caller that
+ * does (the quit path, the verification harness) awaits it.
+ */
+let saveQueue = Promise.resolve();
+
 function saveSettings() {
+  saveQueue = saveQueue.then(writeSettings, writeSettings);
+  return saveQueue;
+}
+
+async function writeSettings() {
   try {
     const tombstones = state.noteTombstones || [];
     // Identity, not equality: every note mutation builds a new array, so a background save that did not
@@ -322,12 +384,12 @@ function saveSettings() {
       notes: notesWithTombstones(state.notes, tombstones),
       noteTombstones: tombstones,
     } : null;
-    const notesEncoded = noteStore ? encodeSettings(noteStore, NOTES_MAX_STORAGE_BYTES) : null;
+    const notesEncoded = noteStore ? await encodeSettings(noteStore, NOTES_MAX_STORAGE_BYTES) : null;
     if (noteStore && !notesEncoded) {
       diskError = 'Settings exceed the safe storage limit; remove some notes or images.';
       return false;
     }
-    const settingsEncoded = encodeSettings({ ...state, notes: undefined, noteTombstones: undefined, alerts: undefined }, SETTINGS_MAX_BYTES);
+    const settingsEncoded = await encodeSettings({ ...state, notes: undefined, noteTombstones: undefined, alerts: undefined }, SETTINGS_MAX_BYTES);
     if (!settingsEncoded) {
       diskError = 'Settings exceed the safe storage limit; remove some notes or images.';
       return false;
@@ -346,7 +408,7 @@ function saveSettings() {
       savedTombstonesRef = tombstones;
       notesRestoreWarning = null; // the unreadable file has now been replaced by real content
     }
-    diskError = (safeStorage.isEncryptionAvailable() || LIVE_CHECK ? null : 'Settings are stored unencrypted: this system did not offer a key.')
+    diskError = (encryptionAvailable || LIVE_CHECK ? null : 'Settings are stored unencrypted: this system did not offer a key.')
       || notesRestoreWarning;
     return true;
   } catch (failure) {
@@ -512,6 +574,32 @@ function applyHealth(id, nextStatus) {
     spaceId: id, tag: monitorHealth.HEALTH_TAG, kind: 'health',
     title: described.title, body: described.body, source: 'monitor',
   });
+}
+
+/**
+ * The phone just showed "Account B · 3 unread"; the desktop tray says it too.
+ *
+ * The desktop watches its own pages, but a resting page learns about messages on its next check — up to
+ * seven minutes later. The paired phone is already looking at the account and already decided to
+ * notify, so its notice crosses the same encrypted notes link and becomes this desktop's alert and OS
+ * notification. Only the account label and the count cross: no message text, no sender names (see
+ * [notes-sync.normalizeMirror]), and a repeat of the same words is silenced by the same [notifyLog] that
+ * stops the web pages from ringing twice.
+ */
+function showMirroredNotice(mirror) {
+  const title = `Phone · ${mirror.label}`;
+  const body = mirror.count === 1 ? '1 unread message' : `${mirror.count} unread messages`;
+  const fresh = pushAlert({
+    spaceId: 'phone', tag: `mirror:${mirror.appSpace}:${mirror.label}`, kind: 'web',
+    title, body, service: 'phone', source: 'phone', incoming: mirror.count,
+  });
+  if (!fresh || !Notification.isSupported()) return;
+  notificationDiagnostics.lastSilent = !state.messageSound;
+  const notice = new Notification({ title, body, silent: notificationDiagnostics.lastSilent });
+  notice.on('show', () => { notificationDiagnostics.shown += 1; });
+  notice.on('click', () => showDashboard());
+  notificationAttempts += 1;
+  notice.show();
 }
 
 function publishMessage(space, alert, incoming = 1) {
@@ -719,21 +807,75 @@ function sessionFor(id) {
 }
 
 /**
- * Enforces an aggregate budget on disposable Chromium HTTP caches. Electron exposes cache measurement
- * and cache-only eviction; cookies, local storage and IndexedDB remain untouched. Chromium has no
- * per-write quota, so a busy page can temporarily exceed the budget between checks.
+ * Where a partition keeps the site's own offline caches (the service-worker CacheStorage).
+ *
+ * They are HTTP responses a page stored for itself: re-downloadable bytes, exactly like the HTTP cache,
+ * and they grow the same way — measured on 29 November 2026, one real profile held 270 MB of them in a
+ * single space while that space's HTTP cache held 552 KB. They are therefore part of the disposable
+ * budget [enforceCacheBudget] governs, and they are evicted through the engine's own `cachestorage` API
+ * rather than by deleting files under a running engine. Cookies, local storage and IndexedDB are not
+ * part of that budget and never touched.
+ */
+function serviceWorkerCacheDir(id) {
+  return path.join(app.getPath('userData'), 'Partitions',
+    `${PARTITION_PREFIX}${id.toLowerCase()}`.replace(/^persist:/, ''), 'Service Worker', 'CacheStorage');
+}
+
+/** The partition's HTTP cache on disk — the bytes the cache budget exists to bound. */
+function httpCacheDir(id) {
+  return path.join(app.getPath('userData'), 'Partitions',
+    `${PARTITION_PREFIX}${id.toLowerCase()}`.replace(/^persist:/, ''), 'Cache');
+}
+
+/**
+ * An engine call that may never answer, bounded. Measured on a real profile on 2026-11-30:
+ * `clearStorageData({storages:['cachestorage']})` hung forever, and because the budget job awaited it,
+ * every later check no-op'd behind the one job that never finished — which is how a quarter-gigabyte
+ * of caches survived every "cleanup" the app believed it had run. The timeout is what makes that
+ * impossible: a hung engine call becomes one skipped step instead of a frozen policy.
+ */
+function bounded(work, milliseconds) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(work).finally(() => clearTimeout(timer)),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, milliseconds);
+      if (typeof timer.unref === 'function') timer.unref();
+    }),
+  ]);
+}
+
+/**
+ * Enforces an aggregate budget on the disposable caches: Chromium's HTTP cache and the service-worker
+ * caches together. Electron exposes cache measurement and cache-only eviction for the first and a
+ * `cachestorage`-only `clearStorageData` for the second; cookies, local storage and IndexedDB remain
+ * untouched. Chromium has no per-write quota, so a busy page can temporarily exceed the budget between
+ * checks.
  */
 function enforceCacheBudget() {
   if (cacheBudgetJob || !state) return cacheBudgetJob;
   cacheBudgetJob = (async () => {
     const entries = await Promise.all(state.spaces.map(async (space) => {
       const target = session.fromPartition(`${PARTITION_PREFIX}${space.id.toLowerCase()}`);
+      // Measured from the disk on purpose. The engine's own `getCacheSize()` was seen rejecting on a
+      // real profile and reporting single megabytes while the cache directory held hundreds — a disk
+      // budget measured against a broken gauge evicts nothing. The API number stays as a floor only
+      // for bytes not yet flushed to disk.
+      const measure = async () => {
+        const onDisk = engineCaches.dirBytes(httpCacheDir(space.id))
+          + engineCaches.dirBytes(serviceWorkerCacheDir(space.id));
+        const apiBytes = Number(await bounded(target.getCacheSize().catch(() => 0), 5_000)) || 0;
+        return Math.max(onDisk, apiBytes);
+      };
       return {
         id: space.id,
         lastUsed: cacheLastUsed.get(space.id) || 0,
-        size: await target.getCacheSize().catch(() => 0),
-        clear: () => target.clearCache(),
-        measure: () => target.getCacheSize(),
+        size: await measure(),
+        clear: async () => {
+          await bounded(target.clearCache(), 10_000);
+          await bounded(target.clearStorageData({ storages: ['cachestorage'] }).catch(() => {}), 10_000);
+        },
+        measure,
       };
     }));
     const result = await storageBudget.enforce(entries, storageBudget.budgetBytes(state.cacheBudgetMb));
@@ -752,6 +894,100 @@ function scheduleCacheBudgetCheck(delay = 1000) {
   clearTimeout(cacheCheckTimer);
   cacheCheckTimer = setTimeout(() => { void enforceCacheBudget(); }, delay);
   if (typeof cacheCheckTimer.unref === 'function') cacheCheckTimer.unref();
+}
+
+// -----------------------------------------------------------------------------
+// Disposable engine caches (V8 code cache, GPU/shader caches, blob store) — the measured megabytes
+// that no per-write budget can reach: 1 153 MB was counted in one real profile on 29 November 2026,
+// 1 088 MB of it code cache, while the HTTP cache the budget above governs held 552 KB. See
+// engine-caches.js for what is a candidate and what never is. The sweep runs after the launch has
+// settled and then once an hour: the worst it costs is a page compiling its scripts again, and an
+// hourly pass is what keeps "64 MB at most" true about the last hour and not the last day.
+// -----------------------------------------------------------------------------
+const ENGINE_CACHE_SWEEP_MS = 60 * 60 * 1000;
+const engineCacheStats = { runs: 0, freedBytes: 0, removedFiles: 0, skippedFiles: 0, lastAt: 0, error: null };
+let engineSweepTimer = null;
+
+function sweepEngineCaches() {
+  try {
+    const result = engineCaches.sweep(app.getPath('userData'));
+    engineCacheStats.runs += 1;
+    engineCacheStats.freedBytes += result.freedBytes;
+    engineCacheStats.removedFiles += result.removedFiles;
+    engineCacheStats.skippedFiles += result.skippedFiles || 0;
+    engineCacheStats.lastAt = result.at;
+    engineCacheStats.error = null;
+  } catch (error) {
+    engineCacheStats.error = String(error?.message || error).slice(0, 160);
+  }
+}
+
+/** The last purge, for the settings row that says so; null until one has run. */
+let lastPurge = null;
+
+/** Every profile root Bop owns: this app space's, and the app spaces beside it. */
+function allProfileRoots() {
+  const root = app.getPath('userData');
+  const roots = [root];
+  try {
+    // The other app spaces live beside this profile; see app-spaces.js for the layout.
+    for (const entry of appSpaces.list(root)) roots.push(appSpaces.dirFor(root, entry.id));
+  } catch (_) {}
+  return roots;
+}
+
+/**
+ * Throws away every disposable cache Bop has — the policy "nothing is kept after Bop closes" made
+ * real. HTTP and service-worker offline caches go through the engine's own APIs on every live
+ * session (cookies, sign-ins and site data are not candidates); the engine's own files (code cache,
+ * GPU/shader caches, blob store) are swept to zero bytes under every profile Bop owns — this app
+ * space's and the other app spaces' directories. A sibling app space still running keeps its files:
+ * its instance does the same thing at its own quit, and a locked file is skipped by design. The
+ * quit-time half that needs the engine stopped is [purgeEngineFilesAtQuit] in `will-quit`.
+ *
+ * Runs at quit and on the Settings button. What it costs is written in the same place: the next
+ * session compiles its pages' scripts again the first time they open.
+ */
+async function purgeDisposableCaches() {
+  if (!state) return lastPurge;
+  let freedBytes = 0;
+  let removedFiles = 0;
+  for (const space of state.spaces) {
+    const target = session.fromPartition(`${PARTITION_PREFIX}${space.id.toLowerCase()}`);
+    try {
+      const before = engineCaches.dirBytes(httpCacheDir(space.id)) + engineCaches.dirBytes(serviceWorkerCacheDir(space.id));
+      await bounded(target.clearCache(), 10_000);
+      await bounded(target.clearStorageData({ storages: ['cachestorage'] }).catch(() => {}), 10_000);
+      const after = engineCaches.dirBytes(httpCacheDir(space.id)) + engineCaches.dirBytes(serviceWorkerCacheDir(space.id));
+      freedBytes += Math.max(0, before - after);
+    } catch (_) {
+      // A session that cannot be cleared right now is not a reason to keep the rest of the caches.
+    }
+  }
+  for (const dir of allProfileRoots()) {
+    const result = engineCaches.sweep(dir, { staleDays: 0, dirBudgetMb: 0 });
+    freedBytes += result.freedBytes;
+    removedFiles += result.removedFiles;
+  }
+  lastPurge = { at: Date.now(), freedBytes, removedFiles };
+  return lastPurge;
+}
+
+/**
+ * The guarantee, run in `will-quit` where the engine is stopped for this profile: every disposable
+ * cache directory — the sweep's list *and* the HTTP cache / offline stores that only the stopped
+ * engine may be touched at — down to zero bytes. This is what makes "nothing is kept after Bop
+ * closes" true even when an engine API refuses to clear (see [bounded] for what was measured).
+ */
+function purgeEngineFilesAtQuit() {
+  let freedBytes = 0;
+  let removedFiles = 0;
+  for (const dir of allProfileRoots()) {
+    const result = engineCaches.purgeAll(dir);
+    freedBytes += result.freedBytes;
+    removedFiles += result.removedFiles;
+  }
+  lastPurge = { at: Date.now(), freedBytes, removedFiles };
 }
 
 function preloadPath() {
@@ -982,12 +1218,17 @@ function layout() {
     view.setBounds(open
       ? { x: SIDEBAR, y: 0, width: Math.max(width - SIDEBAR, 1), height }
       : { x: -20000, y: -20000, width: Math.max(width - SIDEBAR, 1), height });
+    // The open pane is only a page the user is looking at while the window is a window: hidden to the
+    // tray or minimized, it is a background tab like every other pane and says so through the Page
+    // Visibility API. That is also a real GPU saving — a view marked invisible stops compositing —
+    // and it is the state a chat page notifies from, so nothing about monitoring changes with it.
+    const onScreen = open && shellWindow.isVisible() && !shellWindow.isMinimized();
     // Tell the view whether it is on screen instead of only moving it out of the way. Chromium answers
     // the Page Visibility API from this, so the site is now told the truth: the pane you are looking at
     // is a visible page, and a space sitting in the background is a background tab — which is the state
     // a chat page notifies from. Without this every space reported `hidden` all the time, and on this
     // Electron build that is also what kept the dashboard itself reporting `hidden`.
-    if (typeof view.setVisible === 'function') view.setVisible(open);
+    if (typeof view.setVisible === 'function') view.setVisible(onScreen);
   }
 }
 
@@ -1040,7 +1281,7 @@ function createShellWindow() {
     minHeight: 560,
     show: false,
     backgroundColor: '#F7F5FA',
-    title: 'Bop',
+    title: trayTitle(),
     autoHideMenuBar: true,
   });
   uiView = new WebContentsView({
@@ -1052,7 +1293,7 @@ function createShellWindow() {
     // Throttled like any hidden page. This renderer draws the dashboard and has no monitoring duty — the
     // space views and the watcher live in this process — so a hub behind other windows has no reason to
     // keep a full-rate compositor. See [spaceView] for why the space views are the exception.
-    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   shellWindow.contentView.addChildView(uiView);
   uiView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -1296,8 +1537,25 @@ function restoreRememberedSpaces() {
   // Most recently opened first: that is the space the user is most likely looking at.
   const queue = remembered.slice().reverse();
   const limit = spaces.liveLimitOf(state);
-  const waking = limit <= 0 ? queue : queue.slice(0, limit);
-  const stillAsleep = limit <= 0 ? [] : queue.slice(limit);
+  // A watched space is the app's own duty and never sleeps (see [spacesToSleep]), so it does not spend
+  // the budget here either: the budget bounds the pages nobody is watching. Left asleep at launch, its
+  // watcher would re-open the page on its next check anyway — and measured on the live harness, that
+  // re-open then evicted the very page the launch had just restored.
+  const watching = (id) => {
+    const space = spaces.accountFor(state, id);
+    return Boolean(space && space.watch && space.watch.enabled === true);
+  };
+  const waking = [];
+  const stillAsleep = [];
+  let ordinaryLeft = limit;
+  for (const id of queue) {
+    if (limit <= 0 || watching(id) || ordinaryLeft > 0) {
+      if (limit > 0 && !watching(id)) ordinaryLeft -= 1;
+      waking.push(id);
+    } else {
+      stillAsleep.push(id);
+    }
+  }
   if (stillAsleep.length) {
     state = spaces.markSleeping(state, stillAsleep);
     saveSettings();
@@ -1415,7 +1673,7 @@ function createBubble() {
     hasShadow: false,
     show: false,
     focusable: true,
-    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   bubbleWindow.setAlwaysOnTop(true, 'floating');
   bubbleWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: prefs.overFullscreen });
@@ -1607,6 +1865,7 @@ function openSpaceMenu() {
     transparent: true, show: false, hasShadow: false,
     webPreferences: {
       preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true,
+      spellcheck: false,
       additionalArguments: [`--bop-theme=${resolveTheme()}`],
     },
   });
@@ -1669,7 +1928,7 @@ function showReminder(alert) {
       frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
       skipTaskbar: true, alwaysOnTop: true, hasShadow: true, show: false,
       webPreferences: {
-        preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true,
+        preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
         additionalArguments: [`--bop-theme=${resolveTheme()}`],
       },
     });
@@ -1787,20 +2046,21 @@ function bubbleDoubleAction() {
 /** Right-click on the bubble: a native menu, so the common actions need no window at all. */
 function openBubbleContextMenu() {
   if (!bubbleWindow) return;
+  i18n.setLanguage(state?.language || 'system', app.getLocale());
   const enabled = spaces.enabledSpaces(state);
   const template = [
-    { label: 'Open Bop', click: () => showDashboard(openSpaceId || (enabled[0] || {}).id || null) },
-    { label: 'Space menu', click: () => openSpaceMenu() },
+    { label: t('Open Bop'), click: () => showDashboard(openSpaceId || (enabled[0] || {}).id || null) },
+    { label: t('Space menu'), click: () => openSpaceMenu() },
   ];
   if (enabled.length) {
     template.push({ type: 'separator' });
-    for (const space of enabled.slice(0, 8)) template.push({ label: `Open ${space.label}`, click: () => focusSpace(space.id) });
+    for (const space of enabled.slice(0, 8)) template.push({ label: t('Open {label}', { label: space.label }), click: () => focusSpace(space.id) });
   }
   template.push(
     { type: 'separator' },
-    { label: 'Check watched pages now', click: () => runWatcher() },
+    { label: t('Check watched pages now'), click: () => runWatcher() },
     { type: 'separator' },
-    { label: 'Stop the bubble', click: () => { state = { ...state, bubble: false }; destroyBubble(); saveSettings(); broadcast(); } },
+    { label: t('Stop the bubble'), click: () => { state = { ...state, bubble: false }; destroyBubble(); saveSettings(); broadcast(); } },
   );
   Menu.buildFromTemplate(template).popup({ window: bubbleWindow });
 }
@@ -1991,6 +2251,8 @@ function snapshot() {
     cacheUsageMb: Math.ceil(cacheUsageBytes / storageBudget.MB),
     cacheBudgetOver,
     cacheBudgetErrors,
+    purge: lastPurge,
+    engineCaches: { ...engineCacheStats },
     sleeping: state.sleeping || [],
     startAtLogin: state.startAtLogin !== false,
     notesUiEnabled: state.notesEnabled === true,
@@ -2001,8 +2263,16 @@ function snapshot() {
     startedAtLogin: LAUNCHED_AT_LOGIN,
     packaged: app.isPackaged,
     diskError,
-    encryption: safeStorage.isEncryptionAvailable(),
+    encryption: encryptionAvailable,
+    globalHotkey: state.globalHotkey === true,
+    globalHotkeyRegistered: hotkeyRegistered,
+    globalHotkeyCombo: HOTKEY_COMBO,
+    update: updateInfo,
+    language: state.language || 'system',
     apps: spaces.APPS.map((app) => ({ ...app, accent: spaces.hexColor(app.id) })),
+    // Which parallel app space this instance is. `spaces` is the launcher's registry (ids, names,
+    // directories) and never touches account data; `currentId` is this process' whole profile.
+    appSpaces: appSpaces.describe(APP_SPACE_ROOT, APP_SPACE.id),
     versions: {
       app: app.getVersion(),
       electron: process.versions.electron,
@@ -2076,7 +2346,8 @@ async function syncNotesWithPair(generation) {
     const previousLastSyncAt = state.notesLastSyncAt;
     state = { ...state, notes: merged, noteTombstones: all.filter((note) => note.deletedAt > 0), notesDirty: !acknowledged, notesLastSyncAt: Date.now() };
 
-    if (!saveSettings()) {
+    const saved = await saveSettings();
+    if (!saved) {
       state = { ...state, notes: previousNotes, noteTombstones: previousTombstones, notesDirty: previousDirty, notesLastSyncAt: previousLastSyncAt };
       throw new Error('Notes could not be persisted; local edits are retained in memory.');
     }
@@ -2101,7 +2372,7 @@ async function startNotesServer(generation = notesSyncGeneration) {
   try {
     const server = notesSync.createServer({ token: state.notesToken,
       getNotes: () => notesWithTombstones(state.notes, state.noteTombstones || []),
-      onNotes: (incoming) => {
+      onNotes: async (incoming) => {
         const previous = state.notes;
         const previousTombstones = state.noteTombstones || [];
         const previousDirty = state.notesDirty;
@@ -2111,7 +2382,8 @@ async function startNotesServer(generation = notesSyncGeneration) {
         const hasNewNotes = incoming.some((note) => !previous.some((old) => old.id === note.id) && !previousTombstones.some((old) => old.id === note.id));
         const nextDirty = previousDirty === true || hasNewNotes || removed.length > 0;
         state = { ...state, notes: merged, noteTombstones: all.filter((note) => note.deletedAt > 0), notesDirty: nextDirty };
-        if (!saveSettings()) {
+        const saved = await saveSettings();
+        if (!saved) {
           state = { ...state, notes: previous, noteTombstones: previousTombstones, notesDirty: previousDirty };
           notesSyncError = 'Notes could not be saved; received updates were not acknowledged.';
           throw new Error(notesSyncError);
@@ -2120,6 +2392,8 @@ async function startNotesServer(generation = notesSyncGeneration) {
         broadcast();
         scheduleNotesSync(250);
       },
+      // What the phone just showed, the desktop tray shows too — see [showMirroredNotice].
+      onMirror: showMirroredNotice,
     });
     await server.start();
     if (!state.notesEnabled || generation !== notesSyncGeneration) { await server.close(); return; }
@@ -2145,6 +2419,12 @@ function openNotesWindow() {
 
 function registerIpc() {
   ipcMain.handle('bop:snapshot', () => snapshot());
+ ipcMain.handle('bop:purge-caches', async () => {
+   const purge = await purgeDisposableCaches().catch(() => null);
+   // The budget pass reports the new usage immediately instead of at the next timer tick.
+   void enforceCacheBudget();
+   return purge;
+ });
   ipcMain.handle('bop:notes-snapshot', () => ({ notes: state.notes, notesSync: snapshot().notesSync, theme: resolveTheme() }));
   ipcMain.handle('bop:notes-paste-image', async () => {
     const image = await clipboardBridge.readClipboardImage(clipboard, nativeImage);
@@ -2163,7 +2443,7 @@ function registerIpc() {
     await clipboardBridge.writeClipboardText(clipboard, pairing.code);
     return { ok: true, addresses: pairing.addresses, port: pairing.port };
   });
-  ipcMain.handle('bop:notes-delete', (_event, id) => {
+  ipcMain.handle('bop:notes-delete', async (_event, id) => {
     if (typeof id !== 'string') return { ok: false, error: 'Invalid note.' };
     const note = state.notes.find((item) => item.id === id);
     if (!note) return { ok: false, error: 'That note no longer exists.' };
@@ -2174,12 +2454,13 @@ function registerIpc() {
     const previousDirty = state.notesDirty;
     state = { ...state, notes: state.notes.filter((item) => item.id !== id),
       noteTombstones: notesWithTombstones(previousTombstones, [tombstone]), notesDirty: true };
-    if (!saveSettings()) { state = { ...state, notes: previous, noteTombstones: previousTombstones, notesDirty: previousDirty }; return { ok: false, error: 'Could not save deletion; the note was kept.' }; }
+    const savedDeletion = await saveSettings();
+    if (!savedDeletion) { state = { ...state, notes: previous, noteTombstones: previousTombstones, notesDirty: previousDirty }; return { ok: false, error: 'Could not save deletion; the note was kept.' }; }
 
     broadcast(); scheduleNotesSync(0);
     return { ok: true };
   });
-  ipcMain.handle('bop:notes-add', (_event, value) => {
+  ipcMain.handle('bop:notes-add', async (_event, value) => {
     if (!value || typeof value !== 'object' || (value.text != null && typeof value.text !== 'string') ||
         (value.image != null && typeof value.image !== 'string') || (value.mime != null && typeof value.mime !== 'string')) {
       return { ok: false, error: 'That note is not valid.' };
@@ -2190,7 +2471,8 @@ function registerIpc() {
     const previousTombstones = state.noteTombstones || [];
     const previousDirty = state.notesDirty;
     state = { ...state, notes: notesSync.mergeNotes(state.notes, [note]), noteTombstones: previousTombstones.filter((item) => item.id !== note.id), notesDirty: true };
-    if (!saveSettings()) { state = { ...state, notes: previous, noteTombstones: previousTombstones, notesDirty: previousDirty }; return { ok: false, error: 'Could not save this note. Remove older images and try again.' }; }
+    const savedNote = await saveSettings();
+    if (!savedNote) { state = { ...state, notes: previous, noteTombstones: previousTombstones, notesDirty: previousDirty }; return { ok: false, error: 'Could not save this note. Remove older images and try again.' }; }
     broadcast(); scheduleNotesSync(0); return { ok: true, note };
   });
   ipcMain.handle('bop:notes-enable', async (_event, enabled) => {
@@ -2253,6 +2535,53 @@ function registerIpc() {
     layout();
     broadcast();
     return { ok: true };
+  });
+
+  // Parallel app spaces. These talk to the launcher's registry only — never to this profile's
+  // settings — and a verification run has no registry to talk to.
+  ipcMain.handle('bop:app-space-create', (_event, name) => {
+    if (SMOKE || LIVE_CHECK) return { ok: false, error: 'Not available here.' };
+    const result = appSpaces.create(APP_SPACE_ROOT, name);
+    broadcast();
+    return result.ok ? { ok: true, appSpaces: appSpaces.describe(APP_SPACE_ROOT, APP_SPACE.id) } : result;
+  });
+  ipcMain.handle('bop:app-space-rename', (_event, id, name) => {
+    if (SMOKE || LIVE_CHECK) return { ok: false, error: 'Not available here.' };
+    const result = appSpaces.rename(APP_SPACE_ROOT, id, name);
+    if (result.ok && id === APP_SPACE.id) APP_SPACE.name = result.entry.name;
+    broadcast();
+    return result.ok ? { ok: true, appSpaces: appSpaces.describe(APP_SPACE_ROOT, APP_SPACE.id) } : result;
+  });
+  ipcMain.handle('bop:app-space-delete', (_event, id) => {
+    if (SMOKE || LIVE_CHECK) return { ok: false, error: 'Not available here.' };
+    const result = appSpaces.remove(APP_SPACE_ROOT, id, APP_SPACE.id);
+    broadcast();
+    return result.ok ? { ok: true, appSpaces: appSpaces.describe(APP_SPACE_ROOT, APP_SPACE.id) } : result;
+  });
+  // Switch = this instance steps aside and the next one opens in the chosen app space: same as
+  // closing Bop and opening it again, so nothing here half-saves into the other profile.
+  ipcMain.handle('bop:app-space-switch', (_event, id) => {
+    if (SMOKE || LIVE_CHECK) return { ok: false, error: 'Not available here.' };
+    if (!appSpaces.entryFor(appSpaces.readRegistry(APP_SPACE_ROOT), id)) return { ok: false, error: 'That app space does not exist.' };
+    appSpaces.markUsed(APP_SPACE_ROOT, id);
+    const args = process.argv.slice(1).filter((argument) => !String(argument).startsWith('--app-space='));
+    app.relaunch({ args: [...args, `--app-space=${id}`] });
+    app.quit();
+    return { ok: true };
+  });
+  // Open alongside = a second, independent Bop running next to this one, each with its own tray,
+  // bubble and windows. It is a plain second launch of this executable with the app space named.
+  ipcMain.handle('bop:app-space-open', (_event, id) => {
+    if (SMOKE || LIVE_CHECK) return { ok: false, error: 'Not available here.' };
+    if (!appSpaces.entryFor(appSpaces.readRegistry(APP_SPACE_ROOT), id)) return { ok: false, error: 'That app space does not exist.' };
+    try {
+      const args = app.isPackaged ? [`--app-space=${id}`] : [app.getAppPath(), `--app-space=${id}`];
+      const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore' });
+      child.unref();
+      return { ok: true };
+    } catch (failure) {
+      return { ok: false, error: `The second copy did not start (${failure.message}).` };
+    }
   });
 
   // The user's answer to the sign-in permission card. `allow` also resumes the navigation that was
@@ -2318,6 +2647,19 @@ function registerIpc() {
     if (key === 'messageSound') state = { ...state, messageSound: value === true };
     if (key === 'bubble') { setBubbleRunning(value === true); return { ok: true }; }
     if (key === 'startAtLogin') { setStartAtLogin(value === true); return { ok: true }; }
+    if (key === 'globalHotkey') {
+      state = { ...state, globalHotkey: value === true };
+      applyGlobalHotkey();
+      saveSettings();
+      broadcast();
+      return { ok: true, globalHotkey: state.globalHotkey === true, globalHotkeyRegistered: hotkeyRegistered };
+    }
+    if (key === 'language' && ['system', 'en', 'vi'].includes(value)) {
+      state = spaces.normalize({ ...state, language: value });
+      saveSettings();
+      broadcast();
+      return { ok: true, language: state.language };
+    }
     if (key === 'liveLimit') {
       state = spaces.setLiveLimit(state, value);
       // A smaller budget takes effect at once rather than at the next launch; a bigger one is spent on the
@@ -2385,6 +2727,17 @@ function registerIpc() {
     saveSettings();
     broadcast();
     return { ok: true };
+  });
+
+  ipcMain.handle('bop:check-updates', () => checkForUpdates());
+  ipcMain.handle('bop:open-update', async () => {
+    // Belt and braces: [updates.parseRelease] pinned this URL to https://github.com/ when the feed
+    // arrived, and the link still goes through the one validated hand-off every external link in Bop
+    // uses — so neither a later state change nor a bad feed can turn this into an arbitrary launch.
+    const target = updateInfo && updateInfo.url ? String(updateInfo.url) : '';
+    if (!/^https:\/\/github\.com\//i.test(target)) return { ok: false, error: 'No update page right now.' };
+    const opened = await openExternal(target);
+    return opened.ok ? { ok: true } : { ok: false, error: 'The page could not be opened.' };
   });
 
   ipcMain.handle('bop:open-space', (_event, id) => openSpace(id));
@@ -2584,32 +2937,33 @@ function toggleDashboard() {
 }
 
 function trayTemplate() {
+  i18n.setLanguage(state?.language || 'system', app.getLocale());
   const enabled = spaces.enabledSpaces(state);
   const unread = alerts.filter((alert) => !alert.acknowledged).length;
   const auto = autoStartInfo();
   const template = [
-    { label: 'Open Bop', click: () => showDashboard(openSpaceId || (enabled[0] || {}).id || null) },
-    { label: unread ? `${unread} new alert${unread === 1 ? '' : 's'}` : 'No new alerts', enabled: false },
+    { label: t('Open Bop'), click: () => showDashboard(openSpaceId || (enabled[0] || {}).id || null) },
+    { label: unread ? (unread === 1 ? t('{n} new alert', { n: unread }) : t('{n} new alerts', { n: unread })) : t('No new alerts'), enabled: false },
     { type: 'separator' },
-    { label: bubbleRunning() ? 'Hide the bubble' : 'Show the bubble', click: () => setBubbleRunning(!bubbleRunning()) },
-    { label: 'Hide the dashboard', click: () => { if (shellWindow) { shellWindow.hide(); saveSettings(); } } },
-    { label: 'Check watched pages now', click: () => runWatcher() },
+    { label: bubbleRunning() ? t('Hide the bubble') : t('Show the bubble'), click: () => setBubbleRunning(!bubbleRunning()) },
+    { label: t('Hide the dashboard'), click: () => { if (shellWindow) { shellWindow.hide(); saveSettings(); } } },
+    { label: t('Check watched pages now'), click: () => runWatcher() },
   ];
   if (enabled.length) {
     template.push({ type: 'separator' });
-    for (const space of enabled.slice(0, 8)) template.push({ label: `Open ${space.label}`, click: () => focusSpace(space.id) });
+    for (const space of enabled.slice(0, 8)) template.push({ label: t('Open {label}', { label: space.label }), click: () => focusSpace(space.id) });
   }
   template.push(
     { type: 'separator' },
     {
-      label: auto.supported ? 'Start Bop when I sign in' : 'Start Bop when I sign in (installed app only)',
+      label: auto.supported ? t('Start Bop when I sign in') : t('Start Bop when I sign in (installed app only)'),
       type: 'checkbox',
       checked: auto.supported ? auto.registered : false,
       enabled: auto.supported,
       click: (item) => setStartAtLogin(item.checked),
     },
     { type: 'separator' },
-    { label: 'Quit', click: () => { app.isQuitting = true; app.quit(); } },
+    { label: t('Quit'), click: () => { app.isQuitting = true; app.quit(); } },
   );
   return template;
 }
@@ -2631,14 +2985,74 @@ function refreshTray() {
   if (signature === traySignature) return;
   traySignature = signature;
   tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
-  tray.setToolTip(spaces.enabledSpaces(state).length ? `Bop · ${spaces.enabledSpaces(state).length} spaces` : 'Bop');
+  tray.setToolTip(spaces.enabledSpaces(state).length ? `${trayTitle()} · ${spaces.enabledSpaces(state).length} spaces` : trayTitle());
+}
+
+/** Every window and tooltip carries the app space's name when there is more than one, so two parallel
+ * copies of Bop can never be mistaken for each other. */
+/** The one combo Bop ever claims from the system. */
+const HOTKEY_COMBO = 'CommandOrControl+Alt+B';
+let hotkeyRegistered = false;
+
+/**
+ * One key on the keyboard brings the hub up wherever the user is (Ctrl+Alt+B / ⌘+Alt+B).
+ *
+ * A global shortcut is taken from the whole system, so it is a setting and it is registered only while
+ * that setting is on. If another application already owns the combo, Bop does not fight for it — the
+ * registration fails quietly and the settings row reports it instead of pretending the key works.
+ */
+function applyGlobalHotkey() {
+  globalShortcut.unregister(HOTKEY_COMBO);
+  hotkeyRegistered = false;
+  if (!state || state.globalHotkey === false || app.isQuitting) return;
+  try {
+    hotkeyRegistered = globalShortcut.register(HOTKEY_COMBO, () => toggleDashboard());
+  } catch (_) {
+    hotkeyRegistered = false;
+  }
+}
+
+/**
+ * What is new on the release page.
+ *
+ * Packaged builds only (see [updates.updatePlan] for why a development build never checks), six hours
+ * apart, and never a dialog in the user's face: the answer lands in Settings → Updates and in the
+ * snapshot, and the download is the release page opened in the browser. No code is downloaded or
+ * applied here — the builds are unsigned and the proposal that adds that starts with signing.
+ */
+let updateInfo = { mode: 'dev', version: '', url: '', notes: '', checkedAt: 0, error: '' };
+
+function updatePlanNow() { return updates.updatePlan({ packaged: app.isPackaged, portable: process.env.PORTABLE_EXECUTABLE_FILE != null }); }
+
+async function checkForUpdates() {
+  const plan = updatePlanNow();
+  if (plan.mode === 'dev') {
+    updateInfo = { ...updateInfo, mode: 'dev', error: '' };
+    return { ok: true, mode: 'dev' };
+  }
+  try {
+    const release = updates.parseRelease(await updates.fetchLatestRelease(), app.getVersion());
+    updateInfo = release
+      ? { mode: plan.mode, version: release.version, url: release.url, notes: release.notes, checkedAt: Date.now(), error: '' }
+      : { ...updateInfo, mode: plan.mode, version: '', url: '', notes: '', checkedAt: Date.now(), error: '' };
+    broadcast();
+    return { ok: true, mode: plan.mode, update: release };
+  } catch (failure) {
+    updateInfo = { ...updateInfo, mode: plan.mode, checkedAt: Date.now(), error: failure.message };
+    broadcast();
+    return { ok: false, error: failure.message };
+  }
+}
+
+function trayTitle() {
+  return APP_SPACE.id === appSpaces.MAIN_ID ? 'Bop' : `Bop · ${APP_SPACE.name}`;
 }
 
 function createTray() {
   try {
     const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'renderer', 'bop.png'));
     tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon.resize({ width: 16, height: 16 }));
-    tray.setToolTip('Bop');
+    tray.setToolTip(trayTitle());
     tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
     traySignature = null;
     refreshTray();
@@ -2655,6 +3069,16 @@ async function smokeRun() {
   if (app.isPackaged) throw new Error('a release build must not run the verification harness');
   const steps = SMOKE_STEPS;
   const record = (name, detail) => { steps.push({ name, detail }); process.stdout.write(`smoke step ${name}: ${detail}\n`); };
+
+  // The harness drives four fixture pages at once, which is what a user asks for in Settings →
+  // "Pages kept running at once" (all of them). The default budget is two pages — the RAM Bop hands
+  // back on a normal launch — and it is pinned by test/spaces.test.js, not here; raising the knob the
+  // user has keeps the pages under test from being the ones the budget quietly put to sleep.
+  state = spaces.setLiveLimit(state, 0);
+  // The harness also pins its words: a host whose system language is another one would otherwise see a
+  // hub in that language and fail every English assertion below — the catalog works, the harness is
+  // what must be deterministic.
+  state = { ...state, language: 'en' };
 
   // 0. The app can read its own files. Inside a packaged build these live in `app.asar`, which is the
   //    first thing that breaks when packaging goes wrong — and a silently empty tray icon is the usual
@@ -2889,7 +3313,15 @@ async function smokeRun() {
         if (!button) return false;
         button.click(); return true;
       })()`, true);
-      if (!clicked) throw new Error(`space ${id} has no Open control`);
+      if (!clicked) {
+   // Diagnose instead of guessing: re-run the page's own render inside the window and report what it
+   // says — a renderer that throws is otherwise just an empty pane to every assertion here.
+   const why = await uiView.webContents.executeJavaScript(`(() => {
+     try { render(); return 'render is fine; page=' + page + ' main=' + document.querySelector('#main').innerHTML.length; }
+     catch (error) { return 'render threw: ' + (error && error.stack || error) + ' | scripts=' + JSON.stringify([...document.scripts].map((item) => item.src)) + ' | typeof render=' + typeof render + ' typeof t=' + typeof t + ' typeof window.bopI18n=' + typeof window.bopI18n + ' | readyState=' + document.readyState + ' | body=' + document.body.innerHTML.slice(0, 160); }
+   })()`, true);
+   throw new Error(`space ${id} has no Open control — ${why}`);
+ }
       await new Promise(resolve => setTimeout(resolve, 650));
       const view = spaceViews.get(id);
       const observed = await view.webContents.executeJavaScript(`({permission: Notification.permission, initial: window.permissionSeen, requested: window.permissionResult, error: window.notifyError || null, tag: window.notice && window.notice.tag})`);
@@ -2901,8 +3333,8 @@ async function smokeRun() {
     const counts = ['A', 'B'].map(id => alerts.filter(alert => alert.spaceId === id && alert.kind === 'web').length);
     record('same-origin-two-accounts', JSON.stringify({ counts, loaded: state.loadedSlots }));
     if (counts.some(count => count !== 1)) throw new Error('same-origin accounts did not both notify independently');
-    saveSettings();
-    const restoredState = loadSettings();
+    await saveSettings();
+    const restoredState = await loadSettings();
     record('opened-spaces-disk', JSON.stringify({ loaded: restoredState.loadedSlots, urls: restoredState.spaces.filter(space => ['A', 'B'].includes(space.id)).map(space => space.url) }));
     if (restoredState.loadedSlots.join(',') !== 'A,B' || restoredState.spaces.filter(space => ['A', 'B'].includes(space.id)).some(space => space.url !== url)) throw new Error('opened-space restore failed through the settings file');
     shellWindow.show();
@@ -3581,11 +4013,26 @@ function startPortableJanitor() {
 if (singleInstance) app.whenReady().then(async () => {
   startPortableJanitor();
   if (!SMOKE && !LIVE_CHECK) restTimer = setInterval(restTick, REST_TICK_MS);
-  state = loadSettings();
+  // Whether the OS key store can seal the settings is asked once here, through the current async
+  // spelling of the API, before anything reads or writes a store.
+  encryptionAvailable = await safeStorage.isAsyncEncryptionAvailable().catch(() => false);
+  state = await loadSettings();
+  applyGlobalHotkey();
+  if (app.isPackaged) {
+    setTimeout(() => { void checkForUpdates(); }, 30_000).unref();
+    const updateTimer = setInterval(() => { void checkForUpdates(); }, updates.CHECK_EVERY_MS);
+    if (typeof updateTimer.unref === 'function') updateTimer.unref();
+  }
   scheduleCacheBudgetCheck(5_000);
   if (!SMOKE && !LIVE_CHECK) {
     cacheTimer = setInterval(() => { void enforceCacheBudget(); }, 15 * 60 * 1000);
     if (typeof cacheTimer.unref === 'function') cacheTimer.unref();
+    // Out of the launch path on purpose: a first paint is worth more than a tidy disk, and the caches
+    // have been growing for weeks — twenty seconds later is the same megabytes.
+    const engineSweepStart = setTimeout(sweepEngineCaches, 20_000);
+    if (typeof engineSweepStart.unref === 'function') engineSweepStart.unref();
+    engineSweepTimer = setInterval(sweepEngineCaches, ENGINE_CACHE_SWEEP_MS);
+    if (typeof engineSweepTimer.unref === 'function') engineSweepTimer.unref();
   }
   if (!SMOKE && !LIVE_CHECK) applyAutoStart(); // Verification must never change this machine's startup registration.
   registerIpc();
@@ -3632,14 +4079,30 @@ if (singleInstance) app.whenReady().then(async () => {
         notificationDiagnostics: () => ({ ...notificationDiagnostics }),
         mute: value => { state = { ...state, messageSound: !value }; },
         };
+        // Both harnesses drive three fixture pages at once, which is what a user asks for in Settings →
+        // "Pages kept running at once" (all of them). The default budget is one page and is pinned by
+        // test/spaces.test.js; raising the same knob here keeps the pages under test from being the ones
+        // the budget quietly put to sleep.
+        state = spaces.setLiveLimit(state, 0);
+        // Same as [smokeRun]: the harness asserts English words, so it asks for English whatever the
+        // host system speaks.
+        state = { ...state, language: 'en' };
         if (MONITOR_SMOKE) await require('../../verify/monitor-smoke.js')(monitorApi);
         else await require('../../verify/retry-smoke.js')(monitorApi);
       } else await smokeRun();
+      // A harness exits through app.exit, which skips `will-quit` — and its windows are still open, so
+      // the engine still holds the cache files and every delete would read as "locked". Destroy the
+      // windows first (the exact state a real `will-quit` sees), let the engine let go, then purge: a
+      // verification run must leave exactly what a real quit leaves, which is no caches on disk.
+      for (const win of BrowserWindow.getAllWindows()) win.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      try { purgeEngineFilesAtQuit(); } catch (_) {}
       app.exit(0);
     } catch (failure) {
       fs.mkdirSync(SMOKE_OUT, { recursive: true });
       fs.writeFileSync(path.join(SMOKE_OUT, 'smoke.json'), JSON.stringify({ ok: false, error: String(failure && failure.stack || failure), steps: SMOKE_STEPS }, null, 2));
       process.stdout.write(`SMOKE FAILED ${failure && failure.message}\n`);
+      try { purgeEngineFilesAtQuit(); } catch (_) {}
       app.exit(1);
     }
     return;
@@ -3655,11 +4118,29 @@ if (singleInstance) app.whenReady().then(async () => {
   app.on('activate', () => { if (!shellWindow) createShellWindow(); });
 });
 
-app.on('before-quit', () => {
+let quitAfterFlush = false;
+app.on('before-quit', (event) => {
   app.isQuitting = true;
+  globalShortcut.unregisterAll();
   clearInterval(cacheTimer);
   clearTimeout(cacheCheckTimer);
+  clearInterval(engineSweepTimer);
   if (notesServer) void notesServer.close();
-  if (state) saveSettings();
+  // The store is sealed through the key store's async API now, so the last write is waited for rather
+  // than fired: one quit must never leave the settings a save behind the state the user just saw.
+  if (state && !quitAfterFlush) {
+    event.preventDefault();
+    quitAfterFlush = true;
+    // Nothing is kept after Bop closes: the last save is flushed first, then every disposable cache
+    // goes — see [purgeDisposableCaches] for the exact list and the one cost it takes.
+    saveSettings().catch(() => {})
+      .then(() => purgeDisposableCaches().catch(() => {}))
+      .then(() => app.quit());
+  }
+});
+app.on('will-quit', () => {
+  // The engine is stopped for this profile now, so the last door can open: the HTTP cache and the
+  // sites' offline stores are file-level cleared here and nowhere else — see [purgeEngineFilesAtQuit].
+  try { purgeEngineFilesAtQuit(); } catch (_) {}
 });
 app.on('window-all-closed', () => { if (!SMOKE) app.quit(); });

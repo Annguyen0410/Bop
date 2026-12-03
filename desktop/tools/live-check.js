@@ -130,6 +130,9 @@ async function screenshot(target, file) {
 }
 const BOARD_URL = `${ORIGIN}/board.html`;
 const CHAT_URL = `${ORIGIN}/chat.html`;
+// The seed's watched space (see [writeProfile]): its page is the app's own duty and never sleeps, so it
+// is never a page the live budget spends — the assertions below count *ordinary* pages against it.
+const WATCHED_IDS = ['C'];
 const SPACE_D_LABEL = 'Live chat';
 const boardPage = '<!doctype html><html><head><meta charset="utf-8"/><title>Live board</title></head><body><h1>Studies</h1><div id="list">1 study available</div></body></html>';
 const chatPage = '<!doctype html><html><head><meta charset="utf-8"/><title>Live chat</title></head><body><h1>Live chat</h1><p>Fixture for title and notification events.</p></body></html>';
@@ -233,10 +236,12 @@ async function main() {
     // `whenReady` shows the hub only after the last site answered; the fix is an ordering in time, so the
     // app records it (see recordStartup in main.js) and this reads the record rather than racing DevTools
     // round trips against a machine that may still be unpacking the portable copy.
-    // Four spaces are remembered on this profile and the shipped budget is three, so the launch fetches
-    // three pages and leaves the fourth asleep. The pages that count here are the ones the *launch* asked
-    // for — the app tags every fetch with who wanted it, because this run opens spaces of its own later
-    // and those pages are not the launch's.
+    // Four spaces are remembered on this profile — one of them (C) watched — and the shipped policy is
+    // "one ordinary page plus every watched space": the budget bounds the pages nobody is watching, and a
+    // watched page is the app's own duty. So the launch fetches D (most recent, ordinary) and C (watched)
+    // and leaves the two older ordinary pages asleep. The pages that count here are the ones the *launch*
+    // asked for — the app tags every fetch with who wanted it, because this run opens spaces of its own
+    // later and those pages are not the launch's.
     await step('hub-before-pages', async () => {
       const timeline = await until('the launch timeline', () => {
         try {
@@ -271,15 +276,17 @@ async function main() {
       if (unplanned.length) {
         throw new Error(`the launch fetched a page it never said it would: ${JSON.stringify({ unplanned, ...detail })}`);
       }
-      if (timeline.restore.limit > 0 && timeline.restore.waking.length > timeline.restore.limit) {
-        throw new Error(`the launch fetched more pages than the budget allows: ${JSON.stringify(detail)}`);
+      if (timeline.restore.limit > 0 && timeline.restore.waking.filter((id) => !WATCHED_IDS.includes(id)).length > timeline.restore.limit) {
+        throw new Error(`the launch fetched more ordinary pages than the budget allows: ${JSON.stringify(detail)}`);
       }
       if (timeline.restore.waking.length + timeline.restore.asleep.length !== 4) {
         throw new Error(`the launch did not account for every remembered space: ${JSON.stringify(detail)}`);
       }
       if (first < timeline.hubLoadedAt) throw new Error(`a space page was fetched before the hub had loaded: ${JSON.stringify(detail)}`);
       if (first - timeline.hubLoadedAt < 300) throw new Error(`the hub got almost no head start over the pages: ${JSON.stringify(detail)}`);
-      if (last - first < 500) throw new Error(`the remembered spaces were fetched together instead of one at a time: ${JSON.stringify(detail)}`);
+      // Pages come at least one step apart (the app's step is 350 ms). The floor is one step, not two:
+      // with two restored pages the whole spread *is* one step.
+      if (pages.length > 1 && last - first < 300) throw new Error(`the remembered spaces were fetched together instead of one at a time: ${JSON.stringify(detail)}`);
       return JSON.stringify(detail);
     });
 
@@ -377,8 +384,13 @@ async function main() {
           // point, its owning process and a picture of the desktop are what turn a mystery into a finding
           // (a Bop copy this run did not start, sitting on the same spot, is the case that has happened).
           const under = press ? windowAt(press.x, press.y, path.join(OUT, 'drag-blocked.png')) : null;
-          if (coveredBy) throw new Error(`${coveredBy} ${JSON.stringify({ before, after, under })}`);
-          throw new Error(`the bubble did not follow the pointer at all ${JSON.stringify({ before, after, under })}`);
+          // …and what owned the *drop* point, because a topmost dialog over the travel path swallows the
+          // gesture the same way while the grab point itself is free: measured on this machine, a Windows
+          // Security passkey dialog (accounts.meta.com) over the destination failed this step three runs
+          // in a row. Naming it turns "the bubble looks broken" into a diagnosis.
+          const underDrop = press ? windowAt(press.x + delta.x, press.y + delta.y) : null;
+          if (coveredBy) throw new Error(`${coveredBy} ${JSON.stringify({ before, after, under, underDrop })}`);
+          throw new Error(`the bubble did not follow the pointer at all ${JSON.stringify({ before, after, under, underDrop })}`);
         }
         const offBy = Math.abs(after.x - wanted.x) + Math.abs(after.y - wanted.y);
         if (offBy > 4) throw new Error(`the bubble is not under the hand that dropped it: ${JSON.stringify({ before, after, wanted, grab, offBy })}`);
@@ -518,18 +530,19 @@ async function main() {
       if (page.page !== 'settings' || page.open || !page.text.includes('Settings') || snapshot.enabled.some((space) => space.open) || !paneText) throw new Error(JSON.stringify({ page, paneText }));
       await screenshot(dashboard, path.join(OUT, 'settings-while-space-open.png')); return JSON.stringify({ page, paneText });
     });
-    // The memory claim, on the running app: the page budget is three by default, so four remembered
-    // spaces on a fresh profile keep three live pages and the oldest goes to sleep — no renderer, no site
-    // process — while the space itself stays remembered. Asked for a bigger budget through the same IPC
-    // the settings button uses, the sleeping space comes straight back; that pair is what the RAM number
-    // below is measured across, and it is why the default is three rather than the old five.
+    // The memory claim, on the running app: the page budget is one ordinary page by default (watched
+    // spaces are the app's own duty and never sleep), so four remembered spaces on a fresh profile keep
+    // two pages — one ordinary, one watched — and the two older ordinary ones go to sleep — no renderer,
+    // no site process — while the spaces stay remembered. Asked for a bigger budget through the same IPC
+    // the settings button uses, the sleeping spaces come straight back; that pair is what the RAM number
+    // below is measured across, and it is why the default is one rather than the old five.
     await step('pane-budget', async () => {
       const dashboard = await dashboardTarget();
       const isPage = (target) => target.type === 'page' && target.url.startsWith(ORIGIN);
       const pages = async () => (await targets()).filter(isPage).length;
       const before = await evaluate(dashboard, 'window.bop.snapshot()');
-      if (before.liveLimit !== 3 || before.sleeping.length !== 1) {
-        throw new Error(`a fresh profile must keep three of these four pages awake: ${JSON.stringify({ limit: before.liveLimit, sleeping: before.sleeping })}`);
+      if (before.liveLimit !== 1 || before.sleeping.length !== 2) {
+        throw new Error(`a fresh profile must keep one ordinary page and every watched space awake: ${JSON.stringify({ limit: before.liveLimit, sleeping: before.sleeping })}`);
       }
       const pagesBefore = await pages();
       const memoryBefore = appMemory();
@@ -545,12 +558,12 @@ async function main() {
         return next.sleeping.length === 0 ? next : null;
       }, 30000, 250);
       const pagesAwake = await pages();
-      if (pagesAwake !== pagesBefore + 1) {
+      if (pagesAwake !== pagesBefore + before.sleeping.length) {
         throw new Error(`a woken space did not fetch its page again: ${JSON.stringify({ pagesBefore, pagesAwake, limit: awake.liveLimit })}`);
       }
       const memoryAwake = appMemory();
       // And back down to the default, so the measurement below is the same policy the app ships with.
-      await evaluate(dashboard, 'window.bop.setPreference("liveLimit", 3)');
+      await evaluate(dashboard, 'window.bop.setPreference("liveLimit", 1)');
       const slept = await until('a page went to sleep', async () => {
         const next = await evaluate(dashboard, 'window.bop.snapshot()');
         return next.sleeping.length ? next : null;
@@ -564,8 +577,8 @@ async function main() {
         fourLivePages: { mb: memoryAwake.memoryMb, processes: memoryAwake.processes },
         row: row && { loaded: row.loaded, sleeping: row.sleeping },
       };
-      if (slept.liveLimit !== 3 || slept.sleeping.length !== 1) throw new Error(`the smaller budget was not applied: ${JSON.stringify(detail)}`);
-      if (pagesAfter !== pagesAwake - 1) throw new Error(`a sleeping space kept its page alive: ${JSON.stringify({ pagesAwake, pagesAfter, ...detail })}`);
+      if (slept.liveLimit !== 1 || slept.sleeping.length !== 2) throw new Error(`the smaller budget was not applied: ${JSON.stringify(detail)}`);
+      if (pagesAfter !== pagesAwake - slept.sleeping.length) throw new Error(`a sleeping space kept its page alive: ${JSON.stringify({ pagesAwake, pagesAfter, ...detail })}`);
       if (!row || !row.sleeping || row.loaded) throw new Error(`the sleeping space does not read as asleep: ${JSON.stringify(detail)}`);
       if (slept.enabled.some((space) => space.watch.enabled && space.sleeping)) throw new Error('a watched space was put to sleep: its card would stop silently');
       // Waking, through the same call the hub's Open button makes. The budget is a *count*, so the space
@@ -579,7 +592,12 @@ async function main() {
         return awake && awake.loaded && !awake.sleeping ? next : null;
       }, 30000, 250);
       const pagesWoken = await pages();
-      if (pagesWoken !== slept.liveLimit) throw new Error(`waking a space must swap the budget, not spend more of it: ${JSON.stringify({ ...detail, wokenId, pagesWoken })}`);
+      // The budget bounds the pages nobody is watching, so "swapping the budget" means the ordinary
+      // live pages never pass the limit and the woken space is one of them.
+      const budgeted = woken.enabled.filter((space) => space.loaded && !(space.watch && space.watch.enabled)).map((space) => space.id);
+      if (budgeted.length > slept.liveLimit || !budgeted.includes(wokenId)) {
+        throw new Error(`waking a space must swap the budget, not spend more of it: ${JSON.stringify({ ...detail, wokenId, budgeted, pagesWoken })}`);
+      }
       if (!woken.sleeping.length || woken.sleeping.includes(wokenId)) {
         throw new Error(`a woken space drew no sleeping space in its place: ${JSON.stringify({ asleep: woken.sleeping, wokenId })}`);
       }

@@ -171,7 +171,7 @@ module.exports = async function monitorSmoke(api) {
     // Where the persistence cost actually lives. Note bodies used to be inside the one settings blob, so
     // every background event re-encrypted and re-wrote them; they are measured here, on the real stores.
     assert.equal(api.persistence.seedNotes(8), 8, 'eight notes with attachments were stored');
-    assert.equal(api.saveSettings(), true);
+    assert.equal(await api.saveSettings(), true);
     const settingsSize = fs.statSync(api.persistence.settingsPath()).size;
     const notesSize = fs.statSync(api.persistence.notesStorePath()).size;
     assert.ok(notesSize > 2_000_000, `the note store carries the bodies (${notesSize} bytes)`);
@@ -192,8 +192,8 @@ module.exports = async function monitorSmoke(api) {
     steps.push({ name: 'note bodies live in their own store and a message event writes only the small settings file', passed: true,
       limitation: 'byte counts, not a wall-clock profile of the user\'s own note collection' });
 
-    api.saveSettings();
-    const restored = api.loadSettings();
+    await api.saveSettings();
+    const restored = await api.loadSettings();
     assert.deepEqual(restored.loadedSlots.sort(), ['A', 'B', 'C']);
     assert.equal(restored.monitorState.C.unread, counts.get('C'));
     assert.equal(restored.notes.length, 8, 'notes come back from their own store');
@@ -213,7 +213,7 @@ module.exports = async function monitorSmoke(api) {
       await uiView.webContents.executeJavaScript(`window.bop.stopSpace(${JSON.stringify(id)})`);
     }
     await until(() => spaceViews.size === 0 && monitors.size === 0 && retryTimers.size === 0 && streams.size === 0, 'stop releases all views/streams');
-    assert.deepEqual(api.loadSettings().loadedSlots, []);
+    assert.deepEqual((await api.loadSettings()).loadedSlots, []);
     sample(); await wait(3000);
     report.stopped = sample();
     steps.push({ name: 'stop-monitoring via actual IPC closes all views/listeners/streams and cancels retries', passed: true });

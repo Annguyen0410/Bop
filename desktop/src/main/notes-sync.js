@@ -129,6 +129,21 @@ function mergeNotesIncludingDeleted(first, second) {
   return result.reverse();
 }
 
+/**
+ * A mirrored phone notice: "this account has N unread", with no message text and no sender name. The
+ * phone already chose the words it shows; the desktop mirrors the count that changed, and the payload is
+ * bounded here — before it can reach a notification or the alerts list — so a paired phone cannot push
+ * a wall of text at the desktop's tray.
+ */
+function normalizeMirror(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const appSpace = typeof value.appSpace === 'string' ? value.appSpace.trim().slice(0, 80) : '';
+  const label = typeof value.label === 'string' ? value.label.trim().slice(0, 80) : '';
+  const count = Number(value.count);
+  if (!appSpace || !label || !Number.isInteger(count) || count < 1 || count > 9999) return null;
+  return { appSpace, label, count };
+}
+
 function seal(token, value) {
   const nonce = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', keyFor(token), nonce);
@@ -229,7 +244,7 @@ function parsePairingCode(code) {
   return host ? { host, port: PORT, token: match[2] } : null;
 }
 
-function createServer({ token, getNotes, onNotes, port = PORT, host, hosts, limits = RATE_LIMITS }) {
+function createServer({ token, getNotes, onNotes, onMirror, port = PORT, host, hosts, limits = RATE_LIMITS }) {
   keyFor(token);
   if (typeof getNotes !== 'function' || typeof onNotes !== 'function' || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new TypeError('invalid notes server configuration');
@@ -260,15 +275,29 @@ function createServer({ token, getNotes, onNotes, port = PORT, host, hosts, limi
       if (socket.notesHandled) { socket.destroy(); return; }
       socket.notesHandled = true;
       socket.removeAllListeners('data');
+      handle();
+      async function handle() {
       try {
         const request = open(token, frame);
-        if (!request || !['merge', 'read'].includes(request.action) ||
+        if (!request || !['merge', 'read', 'mirror'].includes(request.action) ||
             (request.action === 'merge' && (!Array.isArray(request.notes) || request.notes.length > MAX_MESSAGES))) throw new Error('invalid request');
+        if (request.action === 'mirror') {
+          // A phone notice on its way to the desktop's tray. The payload is [normalizeMirror]-bounded
+          // before anything can show it: a label and a count, never message text or sender names.
+          const mirror = normalizeMirror(request.mirror);
+          if (!mirror || typeof onMirror !== 'function') throw new Error('invalid mirror request');
+          onMirror(mirror);
+          socket.end(`${seal(token, { ok: true })}\n`);
+          return;
+        }
         const current = getNotes();
         if (!Array.isArray(current)) throw new Error('invalid stored notes');
         const incomingNotes = request.action === 'merge' ? request.notes : [];
         const all = mergeNotesIncludingDeleted(current, incomingNotes);
-        if (request.action === 'merge') onNotes(all);
+        // A merge is acknowledged only after the caller says the merged collection is stored. [onNotes]
+        // may be async — the main process seals and writes settings first — and a failure must reach the
+        // phone as "invalid", never as a confirmed merge it will not retry.
+        if (request.action === 'merge') await onNotes(all);
         // Include tombstones so paired clients can remove their stale copy instead of reintroducing it.
         // Both peers need the full merged collection, including tombstones, to converge after deletions.
         const response = seal(token, { notes: all });
@@ -276,6 +305,7 @@ function createServer({ token, getNotes, onNotes, port = PORT, host, hosts, limi
         socket.end(`${response}\n`);
       } catch (_) {
         socket.end(`${seal(token, { error: 'invalid pairing or request' })}\n`);
+      }
       }
     });
   }));
@@ -301,7 +331,7 @@ function createServer({ token, getNotes, onNotes, port = PORT, host, hosts, limi
 
 module.exports = {
   MAX_MESSAGES, MAX_TEXT, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES, MAX_FRAME_BYTES, PORT, RATE_LIMITS,
-  normalizeNote, mergeNotes, mergeNotesIncludingDeleted, isPrivatePeer: privateAddress, normalizeHost, localAddresses, listenHosts,
+  normalizeNote, normalizeMirror, mergeNotes, mergeNotesIncludingDeleted, isPrivatePeer: privateAddress, normalizeHost, localAddresses, listenHosts,
   connectionAdmission,
   keyFor, seal, open, syncWithDesktop, makePairingCode, parsePairingCode, createServer,
 };

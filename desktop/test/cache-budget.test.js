@@ -4,10 +4,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const budget = require('../src/main/cache-budget.js');
 
-test('cache budget has a validated 512 MiB default and bounded choices', () => {
-  assert.equal(budget.budgetBytes(undefined), 512 * budget.MB);
-  assert.equal(budget.budgetBytes(1024), 1024 * budget.MB);
-  assert.equal(budget.budgetBytes(999), 512 * budget.MB);
+test('cache budget has a validated 64 MiB default and bounded choices', () => {
+  // 64 MiB is the working cap for a running session — Bop throws every cache away at quit, so this
+  // number only bounds what a session may hold while it is open.
+  assert.equal(budget.budgetBytes(undefined), 64 * budget.MB);
+  assert.equal(budget.budgetBytes(128), 128 * budget.MB);
+  assert.equal(budget.budgetBytes(512), 512 * budget.MB);
+  assert.equal(budget.budgetBytes(999), 64 * budget.MB);
+  // The menu the settings screen draws and the menu the state validates against must be one menu,
+  // or a button would write a value the next read immediately rejects.
+  assert.deepEqual(budget.BUDGETS_MB, require('../src/main/spaces.js').CACHE_BUDGET_MB);
+  assert.equal(require('../src/main/spaces.js').DEFAULT_CACHE_BUDGET_MB, budget.DEFAULT_BUDGET_MB);
 });
 
 test('evicts least recently used disposable cache first and measures after each clear', async () => {

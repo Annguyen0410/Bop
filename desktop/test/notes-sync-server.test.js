@@ -15,6 +15,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
+const net = require('node:net');
 
 const notes = require('../src/main/notes-sync.js');
 
@@ -87,6 +88,70 @@ test('a peer that opens sockets in a loop is dropped, and a normal sync still wo
     }
   }
   assert.ok(refused >= 1, 'connections beyond the window are not served');
+});
+
+test('a mirrored phone notice crosses as a label and a count — message text is not even in the shape', () => {
+  assert.deepStrictEqual(notes.normalizeMirror({ appSpace: 'Work', label: 'Account B', count: 3 }),
+    { appSpace: 'Work', label: 'Account B', count: 3 });
+  assert.strictEqual(notes.normalizeMirror({ appSpace: 'Work', label: 'Account B', count: 3, text: 'hi from Bob' }).text,
+    undefined, 'there is no text field to leak');
+  assert.strictEqual(notes.normalizeMirror({ appSpace: 'Work', label: '   ', count: 3 }), null, 'a nameless account is not a notice');
+  assert.strictEqual(notes.normalizeMirror({ appSpace: 'Work', label: 'Account B', count: 0 }), null, 'zero unread is not a notice');
+  assert.strictEqual(notes.normalizeMirror({ appSpace: 'Work', label: 'Account B', count: 10_000 }), null, 'a count that cannot be real is refused');
+  assert.strictEqual(notes.normalizeMirror('mirror'), null);
+  const long = notes.normalizeMirror({ appSpace: 'x'.repeat(500), label: 'y'.repeat(500), count: 2 });
+  assert.strictEqual(long.label.length, 80, 'names are truncated to what a tray can show');
+});
+
+test('the mirror action reaches the desktop handler, and nothing invalid does', async (context) => {
+  const seen = [];
+  const server = notes.createServer({
+    token, port: 0, host: '127.0.0.1', ...quiet,
+    onMirror: (mirror) => seen.push(mirror),
+  });
+  context.after(() => server.close());
+  const address = await server.start();
+
+  const ask = (payload) => new Promise((resolve, reject) => {
+    const socket = net.connect(address.port, '127.0.0.1', () => {
+      socket.write(`${notes.seal(token, { action: 'mirror', mirror: payload })}\n`);
+    });
+    let frame = '';
+    socket.on('data', (chunk) => {
+      frame += chunk.toString('utf8');
+      const newline = frame.indexOf('\n');
+      if (newline < 0) return;
+      socket.end();
+      try { resolve(notes.open(token, frame.slice(0, newline))); } catch (error) { reject(error); }
+    });
+    socket.on('error', reject);
+  });
+
+  assert.deepStrictEqual(await ask({ appSpace: 'Work', label: 'Account B', count: 3 }), { ok: true });
+  assert.deepStrictEqual(seen, [{ appSpace: 'Work', label: 'Account B', count: 3 }], 'the handler saw the phone notice');
+  assert.ok((await ask({ appSpace: 'Work', label: 'Account B', count: 0 })).error, 'an impossible count is refused');
+  assert.ok((await ask({ appSpace: 'Work', label: '', count: 2 })).error, 'a nameless account is refused');
+  assert.deepStrictEqual(seen.length, 1, 'nothing invalid reached the desktop');
+
+  // A desktop that did not ask for mirrors gets the same refusal as a malformed request.
+  const mute = notes.createServer({ token, port: 0, host: '127.0.0.1', ...quiet });
+  context.after(() => mute.close());
+  const muteAddress = await mute.start();
+  const refused = await new Promise((resolve, reject) => {
+    const socket = net.connect(muteAddress.port, '127.0.0.1', () => {
+      socket.write(`${notes.seal(token, { action: 'mirror', mirror: { appSpace: 'Work', label: 'B', count: 1 } })}\n`);
+    });
+    let frame = '';
+    socket.on('data', (chunk) => {
+      frame += chunk.toString('utf8');
+      const newline = frame.indexOf('\n');
+      if (newline < 0) return;
+      socket.end();
+      try { resolve(notes.open(token, frame.slice(0, newline))); } catch (error) { reject(error); }
+    });
+    socket.on('error', reject);
+  });
+  assert.ok(refused.error, 'no handler, no mirror — it is refused, never silently dropped into nothing');
 });
 
 test('the frame and the pairing code are exactly what Android speaks', () => {

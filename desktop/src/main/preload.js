@@ -14,6 +14,7 @@ const themeArgument = process.argv.find((value) => value.startsWith('--bop-theme
 contextBridge.exposeInMainWorld('bop', {
   initialTheme: themeArgument ? themeArgument.slice('--bop-theme='.length) : null,
   snapshot: () => ipcRenderer.invoke('bop:snapshot'),
+  purgeCaches: () => ipcRenderer.invoke('bop:purge-caches'),
   openNotes: () => ipcRenderer.invoke('bop:notes-open'),
   setNotesSync: (enabled) => ipcRenderer.invoke('bop:notes-enable', enabled === true),
   copyNotesPairing: () => ipcRenderer.invoke('bop:notes-copy-pairing'),
@@ -34,6 +35,14 @@ contextBridge.exposeInMainWorld('bop', {
   // Marks a mailbox/account as VIP: its waiting cards turn the bubble's badge red with white digits.
   setVip: (id, vip) => ipcRenderer.invoke('bop:set-vip', id, vip === true),
   setPhoneLayout: (id, on) => ipcRenderer.invoke('bop:set-phone-layout', id, on === true),
+  // Parallel app spaces: several complete, isolated Bop profiles. See app-spaces.js in main.
+  appSpaceCreate: (name) => ipcRenderer.invoke('bop:app-space-create', name),
+  appSpaceRename: (id, name) => ipcRenderer.invoke('bop:app-space-rename', id, name),
+  // Irreversible: the app space's whole profile — spaces, saved logins and notes — is erased.
+  appSpaceDelete: (id) => ipcRenderer.invoke('bop:app-space-delete', id),
+  // Switch reopens Bop in that app space; Open starts a second copy beside this one.
+  appSpaceSwitch: (id) => ipcRenderer.invoke('bop:app-space-switch', id),
+  appSpaceOpen: (id) => ipcRenderer.invoke('bop:app-space-open', id),
   setPreference: (key, value) => ipcRenderer.invoke('bop:set-preference', key, value),
   setBubble: (patch) => ipcRenderer.invoke('bop:set-bubble', patch || {}),
   // Opens the operating system's picture picker; the result is already decoded, cropped and small.
@@ -54,6 +63,8 @@ contextBridge.exposeInMainWorld('bop', {
   stopSpace: (id) => ipcRenderer.invoke('bop:stop-space', id),
 
   checkNow: () => ipcRenderer.invoke('bop:check-now'),
+  checkUpdates: () => ipcRenderer.invoke('bop:check-updates'),
+  openUpdate: () => ipcRenderer.invoke('bop:open-update'),
 
   acknowledge: (alertKey) => ipcRenderer.invoke('bop:ack', alertKey),
   acknowledgeAll: (id) => ipcRenderer.invoke('bop:ack-all', id || null),

@@ -411,19 +411,26 @@ test('the live-page cap sleeps the oldest spaces, never the open one, never a wa
   assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 2, keepId: 'B' }), ['C', 'D']);
   assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 1, keepId: 'B' }), ['C', 'D', 'A']);
 
-  // A watched page has to stay loaded, or its cards stop without telling anyone.
+  // A watched page has to stay loaded, or its cards stop without telling anyone — and it is not a page
+  // the budget spends either. One watched page beside three ordinary ones is exactly what the watcher's
+  // own re-reads look like, and the budget must not evict anybody because of it (measured on the live
+  // harness, 2026-11-30: it evicted the page the launch had just restored).
   state = spaces.setWatch(state, 'B', { enabled: true, minutes: 5 });
-  assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 3 }), ['C']);
+  assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 3 }), []);
+  // The budget bounds the pages nobody is watching: three ordinary pages and one watched one.
+  assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 2 }), ['C']);
+  assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 1 }), ['C', 'D']);
 
   // Opening an older space again is what makes it the most recent survivor.
   state = spaces.rememberLoaded(state, 'C');
   assert.deepStrictEqual(state.loadedSlots, ['B', 'D', 'A', 'C']);
-  assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 2 }), ['D', 'A']);
+  // The watched page still spends nothing: two ordinary pages fit, so only the oldest goes.
+  assert.deepStrictEqual(spaces.spacesToSleep(state, { limit: 2 }), ['D']);
 });
 
 test('the live limit is a stored choice from a small set, and sleeping bookkeeping is honest', () => {
   assert.strictEqual(spaces.liveLimitOf(spaces.defaultState()), spaces.DEFAULT_LIVE_LIMIT);
-  assert.deepStrictEqual(spaces.LIVE_LIMITS, [3, 5, 8, 0]);
+  assert.deepStrictEqual(spaces.LIVE_LIMITS, [1, 2, 3, 5, 8, 0]);
   for (const value of spaces.LIVE_LIMITS) {
     assert.strictEqual(spaces.liveLimitOf(spaces.setLiveLimit(spaces.defaultState(), value)), value);
   }
@@ -440,27 +447,31 @@ test('the live limit is a stored choice from a small set, and sleeping bookkeepi
   assert.strictEqual(spaces.wake(marked, 'B'), marked, 'waking a space that is awake changes nothing');
 });
 
-test('the cache budget defaults to 512 MiB and accepts only supported settings', () => {
-  assert.strictEqual(spaces.defaultState().cacheBudgetMb, 512);
+test('the cache budget defaults to 64 MiB and accepts only supported settings', () => {
+  assert.strictEqual(spaces.defaultState().cacheBudgetMb, 64);
   for (const value of spaces.CACHE_BUDGET_MB) {
     assert.strictEqual(spaces.setCacheBudget(spaces.defaultState(), value).cacheBudgetMb, value);
   }
-  assert.strictEqual(spaces.normalize({ cacheBudgetMb: 999 }).cacheBudgetMb, 512);
-  assert.strictEqual(spaces.normalize({ cacheBudgetMb: 256 }).cacheBudgetMb, 256);
+  assert.strictEqual(spaces.normalize({ cacheBudgetMb: 999 }).cacheBudgetMb, 64);
+  // A current file keeps the number it carries — a choice is never re-defaulted — while a file from
+  // before the budget moved carries whatever the old default was, which was never anybody's choice.
+  assert.strictEqual(spaces.normalize({ version: spaces.STATE_VERSION, cacheBudgetMb: 512 }).cacheBudgetMb, 512);
+  assert.strictEqual(spaces.normalize({ version: spaces.CACHE_BUDGET_VERSION - 1, cacheBudgetMb: 512 }).cacheBudgetMb, 64);
 });
 
 test('an older file gets the new live-page default once, and its own choice after that', () => {
-  // Three is the shipped default: a sleeping page returns about 90 MB, and three live pages is the
-  // smallest budget that still keeps two accounts and a task panel listening at once.
-  assert.strictEqual(spaces.DEFAULT_LIVE_LIMIT, 3);
-  assert.strictEqual(spaces.defaultState().liveLimit, 3);
+  // One is the shipped default: the page the user is looking at. Each sleeping page returns about
+  // 90 MB and one process, a watched space never sleeps, and two, three, five, eight and unlimited
+  // are all one click away for anyone who wants panels side by side.
+  assert.strictEqual(spaces.DEFAULT_LIVE_LIMIT, 1);
+  assert.strictEqual(spaces.defaultState().liveLimit, 1);
 
-  // Every file written before the budget changed carries five, whether or not anybody chose it, so it is
-  // repaired once on read — the same shape as the bubble switch, and for the same reason.
+  // Every file written before the budget changed carries the old default, whether or not anybody chose
+  // it, so it is repaired once on read — the same shape as the bubble switch, and for the same reason.
   // The version that matters here is the one the budget changed at, not "one before now": later repairs
   // move STATE_VERSION on, and a file written after this one shipped did choose its own number.
   const old = spaces.normalize({ version: spaces.LIVE_LIMIT_VERSION - 1, liveLimit: 5 });
-  assert.strictEqual(old.liveLimit, 3);
+  assert.strictEqual(old.liveLimit, 1);
   assert.strictEqual(old.version, spaces.STATE_VERSION);
 
   // A current file keeps what it says, so a user who asks for five is not quietly moved back.
@@ -468,7 +479,14 @@ test('an older file gets the new live-page default once, and its own choice afte
   assert.strictEqual(chosen.liveLimit, 5);
   assert.strictEqual(spaces.normalize({ version: spaces.STATE_VERSION, liveLimit: 8 }).liveLimit, 8);
   // And a value that is not on the menu never becomes the budget, whatever the version says.
-  assert.strictEqual(spaces.normalize({ version: spaces.STATE_VERSION, liveLimit: 444 }).liveLimit, 3);
+  assert.strictEqual(spaces.normalize({ version: spaces.STATE_VERSION, liveLimit: 444 }).liveLimit, 1);
+
+  // Every repair gate must sit at or below the version the app writes into new files, or such a file
+  // would fall under the gate and be "repaired" on every read — quietly re-defaulting the user's own
+  // choice on every launch. STATE_VERSION is bumped exactly so this holds.
+  for (const gate of [spaces.LIVE_LIMIT_VERSION, spaces.CACHE_BUDGET_VERSION, spaces.LAYOUT_VERSION, spaces.MAIL_LAYOUT_VERSION]) {
+    assert.ok(spaces.STATE_VERSION >= gate, `STATE_VERSION ${spaces.STATE_VERSION} is below repair gate ${gate}`);
+  }
 });
 
 test('remote notification payload cannot choose the owning space or crash alert formatting', () => {
@@ -480,6 +498,21 @@ test('remote notification payload cannot choose the owning space or crash alert 
   assert.strictEqual(alert.spaceId, 'B');
   assert.strictEqual(alert.title, 'Account B · Chat');
   assert.strictEqual(alert.tag, 'web:same');
+});
+
+test('the quick hotkey is on from the start and survives every old settings file', () => {
+  assert.equal(spaces.defaultState().globalHotkey, true, 'one key brings the hub up from anywhere');
+  assert.equal(spaces.normalize({ version: 2, spaces: [], liveLimit: 5 }).globalHotkey, true,
+    'a store written before the hotkey existed gets it');
+  assert.equal(spaces.normalize({ ...spaces.defaultState(), globalHotkey: false }).globalHotkey, false,
+    'a user who turned the key off keeps it off');
+});
+
+test('the hub language is a stored choice among system, English and Vietnamese', () => {
+  assert.equal(spaces.defaultState().language, 'system', 'a Vietnamese system speaks Vietnamese by itself');
+  assert.equal(spaces.normalize({ ...spaces.defaultState(), language: 'vi' }).language, 'vi');
+  assert.equal(spaces.normalize({ ...spaces.defaultState(), language: 'pt' }).language, 'system', 'an unknown language is the system one, never a blank catalog');
+  assert.equal(spaces.normalize({ version: 2, spaces: [], liveLimit: 5 }).language, 'system', 'a store written before languages existed gets the system one');
 });
 
 test('a fresh profile is already a monitor: bubble on, starts with the machine, keeps its pages alive', () => {
