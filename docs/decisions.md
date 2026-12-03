@@ -256,3 +256,27 @@ open, so the engine still holds the cache files and every delete reads as "locke
 destroys its windows first (the exact state a real `will-quit` sees), purges, then exits. Verification
 that leaves a different disk than the product is verification of something else.
 *Changed by:* nothing; this one is a rule.
+
+## 2026-12-02 — The phone's Bop is `com.example.twoaccmess`, debug-signed on this machine
+
+Recorded on purpose after the first release build repeated the exact mistake its own comments warn
+about: sideloading the store-id APK onto a phone that already had Bop created a **second, empty Bop**
+instead of updating the one holding every signed-in web session. What the installed app actually is —
+measured from the device, pinned here so no build has to guess again:
+
+- **application id** `com.example.twoaccmess` — the debug id, kept exactly so updates land in place;
+- **signature** — the debug key at `~/.android/debug.keystore` (`CN=Android Debug`, cert SHA-1
+  `dfcf4e071c5c7893a99c03591708dd9cf3ed72ab`);
+- **versionCode** at least the installed one (13 as of `2.2.1-bop`) — bump it per release.
+
+Android treats id and signature as two separate gates. Same id with a different key does not update
+either; it fails with a package conflict — and reinstalling to "fix" that throws the web sessions away,
+which is the one thing this app exists to protect. So the recipe is fixed: build with
+`-PpublishApplicationId=com.example.twoaccmess` and sign with the debug key above (the commands are in
+[README](../README.md) under *Build from source*). The store build — `com.twoaccmess.hub`, signed with
+`bop-release.jks` — is a different app **by design** and can never merge into the installed one; it is
+for a store listing, never for the phone that already holds the sessions. CI publishes test reports and
+never an APK, so no third signature is in circulation; if an install ever says "not installed" with a
+conflict, the fix is a rebuild with the key above, never a reinstall.
+*Changed by:* the day an app store becomes the distribution channel — then the store id and the upload
+key become the installed truth and this entry is rewritten.

@@ -358,7 +358,9 @@ apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android \
 ```
 
 Installing that one upgrades the app in place and keeps every signed-in web session; installing the
-store-id build alongside it just creates a second, empty Bop.
+store-id build alongside it just creates a second, empty Bop. The identity the installed copy actually
+uses (id, debug-key certificate fingerprint, versionCode rule) is recorded in
+[docs/decisions.md](docs/decisions.md); the installer must say "Update", never "Install".
 
 ## Repository layout
 
