@@ -40,4 +40,20 @@ class LinkedNotesTest {
         val deleted = LinkedNotes.tombstone(android)
         assertTrue(LinkedNotes.merge(listOf(android), listOf(deleted)).any { it.deletedAt > 0 })
     }
+
+    @Test fun aMirroredNoticeIsALabelAndACountAndNothingElse() {
+        val payload = LinkedNotes.mirrorPayload("Work", "Account B", 3)
+        assertEquals("Work", payload?.optString("appSpace"))
+        assertEquals("Account B", payload?.optString("label"))
+        assertEquals(3, payload?.optInt("count"))
+        assertEquals(setOf("appSpace", "label", "count"), payload?.keys()?.asSequence()?.toSet())
+    }
+
+    @Test fun aMirroredNoticeIsBoundedBeforeItCanCross() {
+        assertNull("a nameless account is not a notice", LinkedNotes.mirrorPayload("Work", "  ", 3))
+        assertNull("zero unread is not a notice", LinkedNotes.mirrorPayload("Work", "Account B", 0))
+        assertNull("an impossible count is refused", LinkedNotes.mirrorPayload("Work", "Account B", 10_000))
+        val long = LinkedNotes.mirrorPayload("x".repeat(500), "y".repeat(500), 2)
+        assertEquals(80, long?.optString("label")?.length)
+    }
 }

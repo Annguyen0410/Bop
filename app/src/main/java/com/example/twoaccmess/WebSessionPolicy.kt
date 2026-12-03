@@ -110,7 +110,13 @@ object WebSessionPolicy {
     fun processName(packageName: String, account: AccountId) =
         "$packageName:messenger_${account.name.lowercase(Locale.ROOT)}"
 
-    fun dataSuffix(account: AccountId) = "messenger_${account.name.lowercase(Locale.ROOT)}"
+    /**
+     * The WebView storage suffix for one slot. Main app space keeps the names this app has always
+     * used (`messenger_a`), so an upgrade keeps every login; any other app space prefixes its own
+     * namespace (`work_messenger_a`), which is where its complete isolation comes from.
+     */
+    fun dataSuffix(account: AccountId, appSpace: String = AppSpaces.MAIN) =
+        "${AppSpaces.namespace(appSpace)}messenger_${account.name.lowercase(Locale.ROOT)}"
 
     fun accountForProcess(packageName: String, process: String): AccountId? =
         AccountId.entries.singleOrNull { processName(packageName, it) == process }

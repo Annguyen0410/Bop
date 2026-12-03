@@ -67,6 +67,38 @@ object MessengerWeb {
     const val EXTRA_APP = "com.example.twoaccmess.HUB_APP"
     /** Opens the slot only to erase its browser data, then closes; used when deleting a space. */
     const val EXTRA_CLEAR = "com.example.twoaccmess.CLEAR_SESSION"
+    /** Sent when the hub moves to another app space; every open web slot of the old one closes itself. */
+    const val ACTION_APP_SPACE_CHANGED = "com.example.twoaccmess.action.APP_SPACE_CHANGED"
+    /** Asks every open web slot to drop its disposable page cache. Cookies and logins are untouched. */
+    const val ACTION_TRIM_CACHES = "com.example.twoaccmess.action.TRIM_CACHES"
+
+    /**
+     * Clears the HTTP cache of every web slot that is open right now. `WebView.clearCache` touches the
+     * re-downloadable resource cache only — never cookies, localStorage or a saved login — so this is
+     * disk handed back at the cost of the next page load fetching its static files again. A slot that
+     * is closed keeps its cache until it is next opened, which is said out loud in Settings rather than
+     * hidden behind a button that promises more than it can do.
+     */
+    fun trimCaches(context: Context) {
+        try {
+            context.sendBroadcast(Intent(ACTION_TRIM_CACHES).setPackage(context.packageName))
+        } catch (_: Throwable) {
+            // A trim is a favour, never a failure.
+        }
+    }
+
+    /**
+     * Closes every embedded browser still open in this process. The per-process web slots are closed
+     * by [WebSessionRuntime.closeWebProcesses]; this reaches the dynamic slots, which live in the
+     * hub's own process and therefore cannot be killed without killing the hub.
+     */
+    fun closeAll(context: Context) {
+        try {
+            context.sendBroadcast(Intent(ACTION_APP_SPACE_CHANGED).setPackage(context.packageName))
+        } catch (_: Throwable) {
+            // A switch must not fail because a broadcast did; the slots' processes are closed anyway.
+        }
+    }
 
     /** Each slot needs its own declared activity so Android gives it its own process and storage. */
     private fun activity(account: AccountId) = when (account) {
@@ -153,14 +185,16 @@ abstract class MessengerWebActivity : ComponentActivity() {
         uploadCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
         uploadCallback = null
     }
-    private fun preferences() = getSharedPreferences("web-space-${slot.name}", MODE_PRIVATE)
+    private fun preferences() =
+        getSharedPreferences("web-space-${AppSpaces.namespace(AppSpaces.activeId(this))}${slot.name}", MODE_PRIVATE)
     private fun getSpacePreferences(): android.content.SharedPreferences {
         val current = preferences()
         // Migrate old per-activity settings without touching its cookie directory. The very old build
         // wrote "desktop" only when the user flipped the switch there, so that value is a real choice and
         // its value — not just the fact of a choice — is carried across. Dropping the value would leave the
-        // space on the app's default layout while claiming to have honoured the owner's switch.
-        if (slot.legacy && !current.contains("migrated")) {
+        // space on the app's default layout while claiming to have honoured the owner's switch. Main only:
+        // a parallel app space is a new Bop and adopts nothing from another one.
+        if (slot.legacy && AppSpaces.activeId(this) == AppSpaces.MAIN && !current.contains("migrated")) {
             val old = getPreferences(MODE_PRIVATE)
             val editor = current.edit().putBoolean("web-consent", old.getBoolean("web-consent", false))
                 .putString("app", old.getString("app", null))
@@ -187,11 +221,38 @@ abstract class MessengerWebActivity : ComponentActivity() {
         return current
     }
 
+    /** The hub moved to another app space while this slot was open: its cookies belong to the old one. */
+    private val appSpaceWatcher = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                MessengerWeb.ACTION_APP_SPACE_CHANGED -> {
+                    popupDialog?.dismiss()
+                    discardBrowser()
+                    if (!isFinishing && !isDestroyed) finish()
+                }
+                MessengerWeb.ACTION_TRIM_CACHES -> {
+                    // The disposable HTTP cache only. Cookies, storage and the saved login stay.
+                    try {
+                        popup?.clearCache(true)
+                        browser?.clearCache(true)
+                    } catch (_: Throwable) { /* a page that cannot trim keeps its cache, nothing else */ }
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Nothing on this path is allowed to kill the process: a failure must become readable text.
         var startupFailure: Throwable? = null
         try {
             super.onCreate(savedInstanceState)
+            val filter = android.content.IntentFilter().apply {
+                addAction(MessengerWeb.ACTION_APP_SPACE_CHANGED)
+                addAction(MessengerWeb.ACTION_TRIM_CACHES)
+            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, appSpaceWatcher, filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         } catch (failure: Throwable) {
             startupFailure = failure
         }
@@ -1053,7 +1114,15 @@ abstract class MessengerWebActivity : ComponentActivity() {
         uploadCallback?.onReceiveValue(null); uploadCallback = null
         popupDialog?.dismiss()
         discardBrowser()
+        try { unregisterReceiver(appSpaceWatcher) } catch (_: Throwable) { /* never registered */ }
         super.onDestroy()
+        // The user closed this space, and its browser lived only in this process: the process goes with
+        // it instead of lingering as a cached one holding tens of MB of renderer and engine state. A
+        // configuration change (isFinishing false) keeps it alive for the rebuilt screen, and a dynamic
+        // slot shares the hub's process and is therefore never in this list.
+        if (isFinishing && AppSpaces.isWebSlotProcess(WebSessionRuntime.processName())) {
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value).toInt()

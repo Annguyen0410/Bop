@@ -89,6 +89,16 @@ open class MainActivity : ComponentActivity() {
         // card that is still owed, silently (see HubNotifications.restore).
         HubNotifications.restore(this, HubRepository.state.value)
     }
+    override fun onDestroy() {
+        super.onDestroy()
+        if (!isFinishing) return
+        // Nothing is kept after Bop closes: the hub's last act on the way out is to drop every
+        // disposable cache the web slots accumulated — the Android half of the desktop's quit purge
+        // (see WebCacheSweep.purge and desktop purgeDisposableCaches). A slot page still running keeps
+        // its file: the delete fails and the sweep skips it, exactly like any locked file.
+        val app = applicationContext
+        Thread({ WebCacheSweep.purge(app) }, "bop-purge").start()
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
         selected = accountId(intent.getStringExtra(ACCOUNT_EXTRA).orEmpty())
@@ -178,6 +188,9 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
     var renaming by remember { mutableStateOf<AccountId?>(null) }
     var removing by remember { mutableStateOf<AccountId?>(null) }
     var binding by remember { mutableStateOf<AccountId?>(null) }
+    var switchingSpace by remember { mutableStateOf<String?>(null) }
+    var renamingSpace by remember { mutableStateOf<String?>(null) }
+    var removingSpace by remember { mutableStateOf<String?>(null) }
     var detail by remember(selected) { mutableStateOf<AlertKey?>(null) }
     var workConsent by remember { mutableStateOf(false) }
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
@@ -466,6 +479,51 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
                     item { PageHeading("Make it yours.", "Small tweaks. Your kind of Bop.") }
                     if (state.settingsError) item { EmptyCard("Settings need attention", "Changes couldn't be saved. Unlock your phone and try again.") }
                     item {
+                        val appSpaces = remember(refreshVersion) { AppSpaces.list(activity) }
+                        val activeSpace = remember(refreshVersion) { AppSpaces.activeId(activity) }
+                        SettingsCard("App spaces · parallel copies of Bop") {
+                            Text("Every app space is a whole Bop of its own — its own spaces, saved logins, notes and pictures — and opening Bop lands straight inside the one you used last. On a phone one app space runs at a time, and switching closes this one's open pages; the desktop build can run two beside each other.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            appSpaces.forEach { space ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(space.name, fontWeight = if (space.id == activeSpace) FontWeight.SemiBold else FontWeight.Medium,
+                                            modifier = Modifier.testTag("app-space-${space.id}"))
+                                        if (space.id == activeSpace) Text("this hub", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                        if (space.id == AppSpaces.MAIN && space.id != activeSpace) Text("the original profile", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (space.id != activeSpace) TextButton(onClick = { switchingSpace = space.id }, modifier = Modifier.testTag("app-space-switch-${space.id}")) { Text("Switch") }
+                                    TextButton(onClick = { renamingSpace = space.id }, modifier = Modifier.testTag("app-space-rename-${space.id}")) { Text("Rename") }
+                                    if (space.id != AppSpaces.MAIN && space.id != activeSpace) TextButton(onClick = { removingSpace = space.id }, modifier = Modifier.testTag("app-space-delete-${space.id}")) { Text("Delete") }
+                                }
+                            }
+                            var newName by remember { mutableStateOf("") }
+                            OutlinedTextField(newName, { newName = it.take(AppSpaces.NAME_MAX) }, modifier = Modifier.fillMaxWidth().testTag("app-space-new"),
+                                label = { Text("Another app space — Work, Study…") }, singleLine = true)
+                            OutlinedButton(onClick = {
+                                val created = AppSpaces.create(activity, newName)
+                                newName = ""
+                                feedback(if (created != null) "“${created.name}” is ready — switch to it whenever you like." else "That name is empty or already taken.")
+                                refresh()
+                            }, modifier = Modifier.fillMaxWidth().testTag("app-space-create")) { Text("＋ New app space") }
+                        }
+                    }
+                    item {
+                        SettingsCard("Storage") {
+                            Text("The disposable bytes are the page caches and the engine's own caches — the compiled bytecode of the pages' scripts, shader and blob stores — and together they are the part of Bop that grows on disk: 1.1 GB of engine caches was measured in one real profile. Bop sweeps them at start-up and keeps each cache to 64 MB with anything untouched for 14 days dropped; this button sweeps now. Cookies, saved logins, notes and pictures are never touched.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        MessengerWeb.trimCaches(activity)
+                                        WebCacheSweep.sweep(activity)
+                                    }
+                                    feedback("Freed ${result.freedBytes / (1024 * 1024)} MB of page and engine caches. Saved logins are untouched.")
+                                }
+                            }, modifier = Modifier.fillMaxWidth().testTag("trim-caches")) { Text("Free up page and engine caches") }
+                        }
+                    }
+                    item {
                         SettingsCard("Appearance") {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 ThemeChoice.entries.forEach { choice ->
@@ -494,6 +552,7 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
                             SettingRow("Bop notifications", if (HubPlatform.canNotify(activity)) "Allowed" else "Off", "Manage", ::allowNotifications)
                             SettingRow("Float over apps", if (Settings.canDrawOverlays(activity)) "Allowed" else "Off", "Manage") { settings(HubPlatform.overlaySettings(activity)) }
                             ToggleRow("Message cards", state.mirrorAlerts) { HubRepository.setMirror(it) }
+                ToggleRow("Mirror notices to desktop", state.mirrorNotices) { HubRepository.setMirrorNotices(it) }
                             ToggleRow("Work previews", state.workPreviews) { if (it) workConsent = true else HubRepository.setWorkPreviews(false) }
                             OutlinedButton(onClick = { if (!HubNotifications.sendTest(activity, state)) feedback("Allow Bop notifications first.") },
                                 modifier = Modifier.fillMaxWidth().testTag("send-test-alerts")) { Text("Send test alerts") }
@@ -624,6 +683,38 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
     binding?.let { id -> BindingDialog(state.account(id), state.accounts, environments, { binding = null }) { serial, label ->
         if (HubRepository.bind(id, serial, label)) { binding = null; HubNotificationListener.refresh() } else feedback("That installation is already linked to another space.")
     } }
+    switchingSpace?.let { id ->
+        val name = AppSpaces.list(activity).firstOrNull { it.id == id }?.name ?: id
+        AlertDialog(onDismissRequest = { switchingSpace = null }, title = { Text("Switch to $name?") },
+            text = { Text("This hub closes and reopens inside “$name”. That app space keeps its own spaces, logins and notes — nothing crosses between them — and the open pages of this one are closed.") },
+            confirmButton = { TextButton(onClick = {
+                switchingSpace = null
+                if (HubRepository.switchAppSpace(activity, id)) { refresh(); feedback("Now inside “$name”.") }
+                else feedback("That app space could not be opened.")
+            }, modifier = Modifier.testTag("app-space-switch-confirm")) { Text("Switch") } },
+            dismissButton = { TextButton(onClick = { switchingSpace = null }) { Text("Cancel") } })
+    }
+    renamingSpace?.let { id ->
+        val current = AppSpaces.list(activity).firstOrNull { it.id == id }?.name.orEmpty()
+        var name by remember(id) { mutableStateOf(current) }
+        AlertDialog(onDismissRequest = { renamingSpace = null }, title = { Text("Name this app space") },
+            text = { OutlinedTextField(name, { name = it.take(AppSpaces.NAME_MAX) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.testTag("app-space-name")) },
+            confirmButton = { TextButton(onClick = {
+                feedback(if (AppSpaces.rename(activity, id, name)) "Renamed." else "That name is empty or already taken.")
+                renamingSpace = null; refresh()
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renamingSpace = null }) { Text("Cancel") } })
+    }
+    removingSpace?.let { id ->
+        val name = AppSpaces.list(activity).firstOrNull { it.id == id }?.name ?: id
+        AlertDialog(onDismissRequest = { removingSpace = null }, title = { Text("Delete the $name app space?") },
+            text = { Text("Its whole profile goes: every space inside it, every saved login, its notes and its pictures. Every other app space keeps its own profile exactly as it is.") },
+            confirmButton = { TextButton(onClick = {
+                feedback(if (AppSpaces.delete(activity, id)) "“$name” is gone." else "That app space could not be deleted.")
+                removingSpace = null; refresh()
+            }, modifier = Modifier.testTag("app-space-delete-confirm")) { Text("Delete for good") } },
+            dismissButton = { TextButton(onClick = { removingSpace = null }) { Text("Keep") } })
+    }
     if (workConsent) AlertDialog(onDismissRequest = { workConsent = false }, title = { Text("Allow work previews?") },
         text = { Text("Permitted work sender names and excerpts will be visible in this personal-profile app. Only enable with your administrator's permission. Work notifications stay generic outside the hub.") },
         confirmButton = { TextButton(onClick = { HubRepository.setWorkPreviews(true); workConsent = false }) { Text("Allow") } },
@@ -640,7 +731,8 @@ private object GuideContent {
         "06 / Privacy & pictures" to "No Bop server or analytics. WebView keeps cookies, cache and site key material privately on the phone. The hub does not extract credentials or scrape messages. Notification excerpts and action tokens stay in memory. Broad Android notification access is filtered to supported packages. Work previews are off by default. Screenshots and screen recording are allowed, so check for private content before sharing. Chosen pictures are square-cropped without stretching and stored only on this device.",
         "07 / Browser basics" to "The browser always shows the page's domain. Only the selected service's allowed HTTPS origins can open in the space. User-opened popups use that same isolated login; HTTPS links outside the service open in your browser. Messenger's Options also launches the official Messenger app when installed. Attachments use Android's document picker; camera/microphone, downloads and background push aren't enabled. The service controls login, encrypted-history recovery and availability; Bop cannot bypass its restrictions.",
         "08 / Something feels off?" to "Update Android System WebView/Chrome and check your connection. For alerts, check notification access, the source app's permissions and whether you have duplicate spaces for the app. Try Send test alerts in Settings. Session diagnostics can be copied from Settings without passwords, cookies or page URLs. Never share a password, recovery code or secure-storage PIN.",
-        "09 / AI accounts, side by side" to "Add ChatGPT, Claude or Gemini once per account from the AI accounts card. Each space keeps its own cookies and storage, so adding the same assistant twice lets two accounts stay signed in without overwriting each other; open the space you want to switch. AI spaces ask for the desktop site because Google, Microsoft and Apple sign-in pages reject the WebView marker. Google still controls its own sign-in and may refuse an embedded browser; Bop cannot bypass that."
+        "09 / AI accounts, side by side" to "Add ChatGPT, Claude or Gemini once per account from the AI accounts card. Each space keeps its own cookies and storage, so adding the same assistant twice lets two accounts stay signed in without overwriting each other; open the space you want to switch. AI spaces ask for the desktop site because Google, Microsoft and Apple sign-in pages reject the WebView marker. Google still controls its own sign-in and may refuse an embedded browser; Bop cannot bypass that.",
+        "10 / App spaces" to "Settings → App spaces makes a second, parallel Bop on this phone: its own spaces, its own saved logins, its own notes and pictures. Opening the app lands straight inside the last app space you used. Switching closes this app space's open pages and reopens the hub inside the other one; nothing crosses between them, and deleting an app space erases its whole profile and nothing else. The Main app space is permanent — it is the profile this install has always had. The desktop build can run two app spaces beside each other at the same time."
     )
 }
 

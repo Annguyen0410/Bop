@@ -148,6 +148,41 @@ object LinkedNotes {
         }
     }
 
+    /**
+     * A mirrored phone notice for the paired desktop: "Account B has 3 unread". No message text and no
+     * sender names cross the link — the desktop's notes-sync `normalizeMirror` refuses anything else — and
+     * the phone talks only to its own paired desktop, over the same sealed frames as notes.
+     */
+    fun mirrorPayload(appSpace: String, label: String, count: Int): JSONObject? {
+        val space = appSpace.trim().take(80)
+        val name = label.trim().take(80)
+        if (space.isEmpty() || name.isEmpty() || count !in 1..9999) return null
+        return JSONObject().put("appSpace", space).put("label", name).put("count", count)
+    }
+
+    /**
+     * Fire-and-forget on a small timeout: a missed mirror costs only the old slow path (the desktop's own
+     * watch notices on its next check), never a lost message — so it never blocks the notification thread.
+     */
+    fun pushMirror(host: String, port: Int, token: String, appSpace: String, label: String, count: Int): Boolean {
+        val mirror = mirrorPayload(appSpace, label, count) ?: return false
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, port), 2500)
+                socket.soTimeout = 2500
+                socket.tcpNoDelay = true
+                val request = JSONObject().put("action", "mirror").put("mirror", mirror)
+                val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
+                val frame = seal(token, request.toString())
+                require(frame.toByteArray(Charsets.UTF_8).size <= 100_000) { "Mirror request is too large" }
+                writer.write(frame); writer.write("\n"); writer.flush()
+                val line = readFrame(socket.getInputStream(), 100_000)
+                val response = JSONObject(open(token, line))
+                response.optBoolean("ok", false)
+            }
+        } catch (_: Exception) { false }
+    }
+
     fun normalizePrivateHost(host: String): String? {
         val pieces = host.trim().split('.')
         if (pieces.size != 4) return null

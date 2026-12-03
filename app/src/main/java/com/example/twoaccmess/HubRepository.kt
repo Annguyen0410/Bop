@@ -44,7 +44,24 @@ class HubApplication : Application() {
         // Browser processes must not restore or write the host's shared encrypted settings.
         if (Build.VERSION.SDK_INT < WebSessionPolicy.MIN_ANDROID || WebSessionRuntime.account == null) {
             HubRepository.initialize(this)
+            scheduleCacheSweep()
         }
+    }
+
+    /**
+     * The engine caches are the measured gigabytes: the compiled bytecode of the pages' scripts and
+     * the shader/blob stores every slot's WebView accumulates. Once the launch has settled, and then
+     * quietly — the worst a sweep costs is a page compiling its scripts again when it is next opened.
+     */
+    private fun scheduleCacheSweep() {
+        Thread {
+            try {
+                Thread.sleep(20_000)
+                WebCacheSweep.sweep(this)
+            } catch (_: Throwable) {
+                // A sweep is never worth a crash; the next launch tries again.
+            }
+        }.apply { isDaemon = true; start() }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -75,21 +92,48 @@ object HubRepository {
         appContext = context.applicationContext
         settings = EncryptedSettings(context)
         scope.launch {
+            diskLock.withLock { restore() }
+        }
+    }
+
+    /** Reads the *active* app space's store into the hub state. Only ever called under [diskLock]. */
+    private suspend fun restore() {
+        val restored = try {
+            settings.read() ?: HubState()
+        } catch (_: Exception) {
+            HubState(settingsError = true)
+        }
+        // A system-bound listener can connect before disk restore completes. The mirrored
+        // theme preference wins over the restored value so both stay in step.
+        val themed = restored.copy(themeChoice = HubThemeStore.read(appContext, restored.themeChoice))
+        mutate { current -> themed.copy(ready = true, connected = current.connected, overlayRunning = current.overlayRunning) }
+        startNotesSync()
+        try { SpaceSessions.writeIndex(appContext, state.value) }
+        catch (_: Exception) { mutate { it.copy(settingsError = true) } }
+    }
+
+    /**
+     * Moves the whole hub into another app space: its own settings file, its own space index, its own
+     * pictures — a different Bop. What the switch must never do is leave a web slot of the previous app
+     * space alive: a slot's browser-storage suffix was fixed when its process started, so every web
+     * process is closed first, and an embedded browser still open in this process closes itself on the
+     * switch broadcast. Everything the hub draws follows the state flow, so no restart is needed.
+     */
+    fun switchAppSpace(context: Context, id: String): Boolean {
+        if (id == AppSpaces.activeId(context)) return true
+        if (!AppSpaces.setActive(context, id)) return false
+        WebSessionRuntime.closeWebProcesses(context)
+        MessengerWeb.closeAll(context)
+        AvatarStore.trimMemory()
+        HubNotifications.clear(context)
+        scope.launch {
             diskLock.withLock {
-                val restored = try {
-                    settings.read() ?: HubState()
-                } catch (_: Exception) {
-                    HubState(settingsError = true)
-                }
-                // A system-bound listener can connect before disk restore completes. The mirrored
-                // theme preference wins over the restored value so both stay in step.
-                val themed = restored.copy(themeChoice = HubThemeStore.read(context, restored.themeChoice))
-                mutate { current -> themed.copy(ready = true, connected = current.connected, overlayRunning = current.overlayRunning) }
-                startNotesSync()
-                try { SpaceSessions.writeIndex(appContext, state.value) }
-                catch (_: Exception) { mutate { it.copy(settingsError = true) } }
+                settings = EncryptedSettings(appContext, id)
+                notesSyncGeneration++
+                restore()
             }
         }
+        return true
     }
 
     @Synchronized
@@ -255,6 +299,7 @@ object HubRepository {
     }
 
     fun setMirror(enabled: Boolean) { mutate { it.copy(mirrorAlerts = enabled) }; save() }
+    fun setMirrorNotices(enabled: Boolean) { mutate { it.copy(mirrorNotices = enabled) }; save() }
 
     /**
      * Appearance choice. The encrypted settings keep it for restores, and a plain preference file
@@ -327,8 +372,9 @@ object HubRepository {
     fun isLocked(context: Context) = context.getSystemService(KeyguardManager::class.java).isDeviceLocked
 }
 
-private class EncryptedSettings(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "hub-settings.enc"))
+private class EncryptedSettings(context: Context, appSpace: String = AppSpaces.activeId(context)) {
+    // One file per app space; Main keeps `hub-settings.enc`, the file this app has always written.
+    private val file = AtomicFile(File(AppSpaces.noBackupDir(context, appSpace), "hub-settings.enc"))
     private val alias = "twoaccmess.settings.v1"
 
     private fun key(): SecretKey {
@@ -376,7 +422,7 @@ private class EncryptedSettings(context: Context) {
         } ?: HubState.DEFAULT_SLOTS
         val notes = json.optJSONArray("notes")?.let { array -> (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let(LinkedNotes::parse) } }.orEmpty()
         return HubState(accounts = bindings, disclosureAccepted = json.getBoolean("consent"),
-            mirrorAlerts = json.optBoolean("mirror", true), workPreviews = json.optBoolean("workPreviews", false),
+            mirrorAlerts = json.optBoolean("mirror", true), mirrorNotices = json.optBoolean("mirrorNotices", true), workPreviews = json.optBoolean("workPreviews", false),
             enabledSlots = slots, themeChoice = ThemeChoice.from(json.optString("theme")), notes = LinkedNotes.merge(emptyList(), notes),
             notesHost = json.optString("notesHost"), notesPort = json.optInt("notesPort", 38671).coerceIn(1, 65535),
             notesToken = json.optString("notesToken").takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) }.orEmpty())
@@ -384,6 +430,7 @@ private class EncryptedSettings(context: Context) {
 
     fun write(state: HubState) {
         val json = JSONObject().put("consent", state.disclosureAccepted).put("mirror", state.mirrorAlerts)
+        .put("mirrorNotices", state.mirrorNotices)
             .put("workPreviews", state.workPreviews).put("theme", state.themeChoice.name)
             .put("slots", JSONArray().apply { state.slots.forEach { put(it.name) } })
             .put("notes", JSONArray().apply { state.notes.forEach { note -> put(JSONObject()

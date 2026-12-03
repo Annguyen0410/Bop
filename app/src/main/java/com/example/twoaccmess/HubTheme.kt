@@ -14,7 +14,7 @@ object HubThemeStore {
 
     fun write(context: Context, choice: ThemeChoice) {
         try {
-            android.util.AtomicFile(java.io.File(context.filesDir, "appearance.txt")).let { file ->
+            android.util.AtomicFile(AppSpaces.file(context, "appearance.txt")).let { file ->
                 val stream = file.startWrite()
                 try { stream.write(choice.name.toByteArray()); file.finishWrite(stream) }
                 catch (failure: Exception) { file.failWrite(stream); throw failure }
@@ -25,14 +25,17 @@ object HubThemeStore {
     }
 
     fun read(context: Context, fallback: ThemeChoice = ThemeChoice.DEFAULT): ThemeChoice = try {
-        val file = java.io.File(context.filesDir, "appearance.txt")
+        val file = AppSpaces.file(context, "appearance.txt")
         if (file.isFile) ThemeChoice.from(file.readText()) else {
-            val stored = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getString(KEY, null)
+            val stored = context.getSharedPreferences(preferences(context), Context.MODE_PRIVATE).getString(KEY, null)
             if (stored == null) fallback else ThemeChoice.from(stored)
         }
     } catch (_: Throwable) {
         fallback
     }
+
+    /** The mirror preference is per app space too, so two parallel copies never share a palette. */
+    private fun preferences(context: Context) = PREFERENCES + AppSpaces.namespace(AppSpaces.activeId(context))
 
     /** True when the overlay and the browser should paint dark right now. */
     fun dark(context: Context): Boolean = ThemeChoice.dark(context, read(context))

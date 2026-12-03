@@ -12,8 +12,11 @@ import java.io.File
 
 /** Non-secret routing metadata only; browser processes never write the encrypted hub settings. */
 object SpaceSessions {
+    /** One index per app space: the hub only ever writes the one it is inside. */
+    private fun indexFile(context: Context) = AppSpaces.file(context, "space-index.json")
+
     fun writeIndex(context: Context, state: HubState) {
-        val file = AtomicFile(File(context.filesDir, "space-index.json"))
+        val file = AtomicFile(indexFile(context))
         val payload = JSONArray().apply {
             state.slots.forEach { id -> put(JSONObject().put("id", id.name).put("app", state.account(id).appId)) }
         }.toString().toByteArray()
@@ -23,7 +26,7 @@ object SpaceSessions {
     }
 
     fun index(context: Context): List<Pair<AccountId, HubApp>> = try {
-        val json = JSONArray(File(context.filesDir, "space-index.json").readText())
+        val json = JSONArray(indexFile(context).readText())
         (0 until json.length()).mapNotNull { i ->
             val value = json.getJSONObject(i)
             AccountId.from(value.optString("id"))?.let { it to HubApps.orDefault(value.optString("app")) }
@@ -37,7 +40,7 @@ object SpaceSessions {
     fun attach(web: WebView, id: AccountId) {
         if (id.legacy) return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            WebViewCompat.setProfile(web, WebSessionPolicy.dataSuffix(id))
+            WebViewCompat.setProfile(web, WebSessionPolicy.dataSuffix(id, AppSpaces.activeId(web.context)))
         } else error("Update Android System WebView or Chrome to use additional spaces. Your existing A–P logins are unchanged.")
     }
 

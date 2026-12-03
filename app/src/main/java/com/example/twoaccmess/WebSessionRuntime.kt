@@ -33,11 +33,33 @@ object WebSessionRuntime {
         // Any other process keeps the default directory and must never create a WebView.
         if (id == null) return
         try {
-            WebView.setDataDirectorySuffix(WebSessionPolicy.dataSuffix(id))
+            // The app space that was active when this process started decides which storage this slot
+            // gets. Switching app spaces closes every web process first, so a process can never serve
+            // one app space's page out of another app space's cookie jar.
+            WebView.setDataDirectorySuffix(WebSessionPolicy.dataSuffix(id, AppSpaces.activeId(application)))
         } catch (failure: Throwable) {
             isolationFailureValue = describe(failure)
         }
         record(application, id, WebSessionReport.STAGE_PREPARED, detail = isolationFailureValue ?: "")
+    }
+
+    /**
+     * Closes every web-slot process of this app. Only a web slot has its own browser storage, and
+     * switching app spaces must not leave one alive holding the previous app space's cookie jar —
+     * its storage suffix was fixed at process start and cannot change underneath it. The hub process
+     * is never in this list.
+     */
+    fun closeWebProcesses(context: Context) {
+        try {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
+            for (process in manager.runningAppProcesses.orEmpty()) {
+                if (!AppSpaces.isWebSlotProcess(process.processName)) continue
+                android.os.Process.killProcess(process.pid)
+            }
+        } catch (_: Throwable) {
+            // A process that refuses to die is Android's business: its activity is already closed, and
+            // the next open starts a fresh process that reads the new app space.
+        }
     }
 
     fun processName(): String = try {
@@ -63,7 +85,7 @@ object WebSessionRuntime {
             account = id,
             process = processName(),
             sdk = Build.VERSION.SDK_INT,
-            suffix = WebSessionPolicy.dataSuffix(id),
+            suffix = WebSessionPolicy.dataSuffix(id, AppSpaces.activeId(context)),
             isolationFailure = if (id.legacy) isolationFailureValue else null,
             stage = stage,
             detail = detail.replace('\n', ' ').take(400),
@@ -90,7 +112,7 @@ object WebSessionRuntime {
         null
     }
 
-    fun statusFile(context: Context, id: AccountId) = File(context.filesDir, WebSessionReport.file(id))
+    fun statusFile(context: Context, id: AccountId) = AppSpaces.file(context, WebSessionReport.file(id))
 
     private fun describe(failure: Throwable) = "${failure.javaClass.simpleName}: ${failure.message ?: "no message"}"
 }

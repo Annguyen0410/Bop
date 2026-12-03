@@ -105,6 +105,10 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.junit)
+    // org.json ships as a "not mocked" stub on the unit-test classpath, which would make every pure
+    // rule that encodes or parses a JSON registry untestable on the JVM. The real implementation is
+    // test-only; the app itself keeps using the platform's own org.json.
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

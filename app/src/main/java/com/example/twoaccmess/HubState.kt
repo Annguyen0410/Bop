@@ -70,6 +70,9 @@ data class HubState(
     val ready: Boolean = false,
     val disclosureAccepted: Boolean = false,
     val mirrorAlerts: Boolean = true,
+    // The phone's own new-message notices are also pushed to the paired desktop, so its tray says
+    // "Account B · 3 unread" at the same time the phone does instead of at the desktop's next check.
+    val mirrorNotices: Boolean = true,
     val workPreviews: Boolean = false,
     val overlayRunning: Boolean = false,
     val settingsError: Boolean = false,

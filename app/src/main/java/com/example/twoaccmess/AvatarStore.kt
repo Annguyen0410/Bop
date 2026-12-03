@@ -66,7 +66,8 @@ object AvatarPolicy {
 object AvatarStore {
     private val cache = HashMap<String, Pair<Long, Bitmap>>()
 
-    fun directory(context: Context) = File(context.filesDir, AvatarPolicy.DIR)
+    /** Each app space owns its own avatar folder; Main keeps `filesDir/avatars`, exactly where it was. */
+    fun directory(context: Context) = File(AppSpaces.dir(context, AppSpaces.activeId(context)), AvatarPolicy.DIR)
     fun file(context: Context, slot: String) = File(directory(context), AvatarPolicy.fileFor(slot))
 
     /** Changes whenever the stored file changes, so callers can use it as a cache key. */

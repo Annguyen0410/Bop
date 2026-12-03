@@ -154,6 +154,19 @@ object HubNotifications {
             .setDeleteIntent(acknowledgeIntent(context, id, sources, id.ordinal))
             .addAction(0, "Dismiss", acknowledgeIntent(context, id, sources, id.ordinal + 100))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(generic(context, id)))
+        // The paired desktop's tray says this at the same time the phone does. Its own pages learn about
+        // a resting account's messages at their next check — up to minutes later — while this device is
+        // already looking at the account. Only the account label and the chat count cross the encrypted
+        // notes link (see LinkedNotes.mirrorPayload); message text and sender names stay on the phone.
+        // A silent update or a re-post is not news the user was told, so it is not mirrored either.
+        if (state.mirrorNotices && !rePosting && !silentWebUpdate && state.notesToken.isNotBlank()) {
+            val appSpace = AppSpaces.list(context).firstOrNull { it.id == AppSpaces.activeId(context) }?.name ?: AppSpaces.MAIN_NAME
+            val label = account.label
+            val count = pending.size
+            kotlin.concurrent.thread(isDaemon = true, name = "bop-mirror") {
+                LinkedNotes.pushMirror(state.notesHost, state.notesPort, state.notesToken, appSpace, label, count)
+            }
+        }
     }
 
     /**
