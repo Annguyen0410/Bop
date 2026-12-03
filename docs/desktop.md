@@ -93,19 +93,123 @@ Verified on the source tree:
 
 ## Browser-cache budget
 
-Desktop settings now expose a 512 MiB default aggregate Chromium HTTP-cache budget, with 256 MiB and
-1 GiB alternatives. Bop measures each space's disposable HTTP cache after page loads, on startup, when
-the setting changes, and every 15 minutes. When the aggregate is over budget it clears least-recently-used
-HTTP caches first and measures again. Cookie jars, local storage, IndexedDB, saved sessions, and task data
-are not cleanup candidates. If Chromium refuses a clear or usage remains over budget, Settings reports
-that state instead of claiming success.
+Desktop settings now expose a **64 MiB default** aggregate Chromium HTTP-cache budget, with 128 MiB,
+256 MiB and 512 MiB alternatives (it was 512, then 256 — see the section below for why it moved and how
+an existing profile is migrated). Bop measures each space's disposable HTTP cache and its service-worker
+offline stores **from the disk** after page loads, on startup, when the setting changes, and every 15
+minutes — the engine's own `getCacheSize()` was measured reporting single megabytes while the directory
+held hundreds, and a disk budget needs a gauge that sees the disk. When the
+aggregate is over budget it clears least-recently-used HTTP caches first and measures again. Cookie jars,
+local storage, IndexedDB, saved sessions, and task data are not cleanup candidates. If Chromium refuses a
+clear or usage remains over budget, Settings reports that state instead of claiming success.
 
 Chromium does not expose a per-write cache quota, so active pages can temporarily exceed the selected
 budget before a measurement and eviction. The portable launcher uses a fixed unpack directory and the
 janitor removes abandoned older copies; this controls Bop's temporary launcher files separately from
 browser-profile data. Android's WebView cache storage has no supported aggregate per-profile size API, so
 the Android build keeps its existing bounded notes, avatar and crash-report data and trims decoded image
-bitmaps on memory pressure, but cannot promise a hard disk cap on provider-managed web caches.
+bitmaps on memory pressure; **Settings → Storage → Free up page caches** clears the disposable HTTP cache
+of every *open* web space (`WebView.clearCache` touches cookies and saved logins never), but a closed space
+keeps its cache until it is next opened and no hard disk cap on provider-managed web caches is promised.
+
+## Parallel app spaces and the lower memory defaults (November 29, 2026)
+
+Two changes in one round, both aimed at the same complaint: Bop holds several browser sessions and it
+should cost less, and it should be possible to run a second, separate Bop beside the first.
+
+**Parallel app spaces.** An app space is a whole Bop of its own — its own spaces, logins, notes and
+settings — and `app-spaces.js` is the launcher's registry of them. Each app space is its own `userData`
+directory (Main *is* the existing profile, so an upgrade keeps every login), and because Electron's
+single-instance lock is taken per `userData` path, two app spaces run side by side as two independent
+instances while a second launch of the same one still hands over to the running copy. `--app-space=<name>`
+opens a named one; a plain launch goes straight into the last one used. Verified by running two instances
+at once against one temporary root: two complete Chromium profiles on disk (`app-spaces/work`,
+`app-spaces/study`), one registry, ten processes and no error in either log. The Android build carries the
+same feature around the same rule — a storage namespace per app space (`work_messenger_a` beside
+`messenger_a`, `hub-settings-…` files beside the original `hub-settings.enc`) — but switches rather than
+runs both at once, and closes every web process of the old app space first, because a slot's storage
+suffix is fixed when its process starts.
+
+**The budgets came down, with a one-time repair.** The default live-page budget is now **one page** —
+the one being looked at — and the default HTTP-cache budget **64 MiB**. Each sleeping page was measured
+returning roughly 90 MB and one process; a watched space never sleeps, so monitoring is untouched. Both
+numbers are user choices afterwards (Settings → *Startup, tray & background pages*: 1, 2, 3, 5, 8 or all;
+64–512 MiB),
+and both carry the old default in every settings file written before this round — which was never
+anybody's choice — so those files are repaired once to the new default and keep whatever the user picks
+from then on (`LIVE_LIMIT_VERSION`, `CACHE_BUDGET_VERSION` in [spaces.js](src/main/spaces.js)). The smoke
+harness raises the page budget for its four fixture pages, the same knob a user has; the defaults are
+pinned by [spaces.test.js](test/spaces.test.js).
+
+**GPU while Bop is in the tray.** The open pane is now marked invisible — through the same `setVisible`
+switch the background panes already use — whenever the hub is hidden or minimized, so Chromium stops
+compositing it and the page reports itself hidden, which is the state a chat page notifies from. Nothing
+monitoring-related changes: throttling is still off, and the pane repaints on restore (the smoke's
+`hub-minimize-restore` and `pane-visibility` steps cover both directions). Android closes a web space's
+whole process when its screen is finished instead of leaving a cached process holding its renderer. The
+hub's own surfaces (dashboard, bubble, menu, reminder) also run with `spellcheck: false`, so no renderer
+outside the notes window loads a dictionary it never shows.
+
+**The caches that actually eat the disk.** Measured on this machine's real profile on 29 November 2026,
+before any of this: **1.9 GB** in `%APPDATA%\Bop`, of which **1 153 MB was engine caches** — the V8 code
+ cache (the compiled bytecode of the pages' JavaScript), 302 MB in one space alone — and 771 MB of
+disposable page caches (one space held 277 MB of service-worker offline caches). Two mechanisms now hold
+that down:
+
+1. **Engine caches are swept** ([engine-caches.js](src/main/engine-caches.js), Android's
+   [WebCacheSweep](../app/src/main/java/com/example/twoaccmess/WebCacheSweep.kt)): 64 MB per cache
+   directory and nothing untouched for 14 days, least-recently-used first, once at start-up and then
+   hourly. Only the allow-listed disposable directories are ever walked — cookies, local storage,
+   IndexedDB, Service Worker storage and everything Bop writes are not on it. **One sweep on the real
+   profile freed 852 MB (3 766 files, 28 cache directories, 0 errors)** and left every login, note and
+   setting byte-for-byte where it was.
+2. **The disposable-cache budget covers the sites' own offline caches too.** `enforceCacheBudget` now
+   measures each space's HTTP cache *and* its service-worker CacheStorage and evicts least-recently-used
+   spaces through the engine's own APIs (`clearCache`, `clearStorageData({storages:['cachestorage']})`)
+   until the aggregate fits the budget — 64 MB by default. Against the measured 771 MB that hands back
+   another ~515 MB on the next launch, and the number stays bounded afterwards.
+
+What the sweep costs is a page compiling its scripts again the next time it is opened — the same trade
+the HTTP-cache budget has always made, just aimed at the bytes that were actually growing.
+
+## Nothing is kept after Bop closes
+
+The policy, on disk: **when Bop exits, every disposable cache is emptied to zero** — the HTTP cache and
+the sites' offline stores through the engine's own APIs while it is still up, and then, at `will-quit`
+with the engine stopped, the files themselves ([purgeAll](src/main/engine-caches.js): the sweep's list
+*plus* the HTTP cache and CacheStorage directories, which are never file-touched while a session may
+run). Android's hub does the same on exit ([WebCacheSweep.purge](../app/src/main/java/com/example/twoaccmess/WebCacheSweep.kt)).
+Settings → *Startup, tray & background pages* has a **Clear caches now** button and a row that reports
+what the last purge freed.
+
+Three measured facts shaped this, all from one real profile on November 30, 2026:
+
+1. The engine's `getCacheSize()` reported **about 2 MB per space while the cache directory held
+   hundreds**, so the budget never saw what it was supposed to bound. Measurement is from the disk now.
+2. `clearStorageData({storages:['cachestorage']})` **hung forever** on that profile, and because the
+   budget job awaited it, every later check no-op'd behind the one job that never finished — 771 MB of
+   caches survived every "cleanup" the app believed it had run. Every engine call is bounded by a
+   timeout now, so a hung call is one skipped step, not a frozen policy.
+3. With those two fixed, the quit purge took the same profile to **0 bytes of caches** (842 MB freed in
+   one run; afterwards only what the closing engine still held for a moment — a couple of MB — remained
+   until the next quit).
+
+What this costs, said plainly: the first time a page opens in a new session it compiles its scripts
+again and may fetch its bytes again. Cookies, saved logins, local storage, IndexedDB and every note and
+setting are outside every one of these steps.
+
+Verified on the source tree:
+
+| Check | Result |
+| --- | --- |
+| Desktop unit tests | 1185 passed, 0 failed (17 new: [app-spaces.test.js](test/app-spaces.test.js), [engine-caches.test.js](test/engine-caches.test.js)) |
+| Desktop smoke, real Electron | `SMOKE OK`, all 54 steps, including `pane-visibility`, `hub-minimize-restore`, `settings-ui` |
+| Two app spaces in parallel | two instances up at once (10 processes), separate Chromium profiles, registry `lastUsed` follows the launch |
+| Engine-cache sweep, real profile | **852 MB freed** (3 766 files, 28 directories), profile 1.9 GB → 1.1 GB, cookies/local storage/IndexedDB/Service Worker untouched |
+| Cache budget with service-worker caches | path mapping and measurement verified against the live profile (`Partitions/bop-f/Service Worker/CacheStorage` = 277 MB measured through `engineCaches.dirBytes`); eviction itself runs on the next real launch and was **not** replayed here |
+| Android JVM tests | 974 passed, 0 failed (11 new: `AppSpacesTest`, `WebCacheSweepTest`) |
+| Android build | `:app:assembleDebug` + `:app:compileDebugAndroidTestKotlin` passed |
+| Real memory numbers of the packaged build | **Not re-measured here**; the 90 MB-per-page figures are the ones recorded in the live-page budget section above, and the new defaults were not re-measured against a packaged EXE in this round. |
 
 ## Portable 0.2.4 — why %TEMP% filled up, and what now stops it (October 18, 2026)
 
@@ -713,3 +817,45 @@ servers. Chromium still contacts the websites normally.
 
 Quitting, sleep, offline periods or a service that suppresses browser notifications can cause missed
 alerts; Bop cannot reconstruct them. Background-loaded pages consume memory and network resources.
+
+## The hub in your language
+
+Settings → Appearance → Language offers **System**, **English** and **Tiếng Việt**. `System` follows
+Windows/macOS/Linux and lands on Vietnamese only on Vietnamese systems; everything else keeps the
+English source strings. The Vietnamese catalog covers the whole hub, the guide and the tray menus; the
+quick-notes window and the Android hub shell still speak English, and a messaging page speaks its own
+site's language, because that is the site's page and not Bop's. A string the catalog does not know yet
+renders in English — never as a key, never blank.
+
+## One key and a jump list
+
+**Ctrl+Alt+B** (⌘+Alt+B) shows or hides the hub from anywhere in the system; **Ctrl+K** (⌘+K) inside the
+hub opens a jump list over every space — type three letters, Enter opens it. The hotkey is a setting
+(Settings → Startup, tray & background pages): off means Bop never claims the key, and a key another
+application already owns is not fought over — the settings row says so.
+
+## Updates
+
+Settings → Updates checks the project's own GitHub release page (packaged builds only, every six hours)
+and opens that page in your browser when a newer release exists. Bop never downloads or replaces a
+binary by itself: the builds are not code-signed yet, and `docs/proposal-update-signing.md` is the plan
+that adds the applying half behind signing. A development build never checks anything.
+
+## Phone notices on the desktop
+
+Pair the phone with desktop Notes (LAN sync) and leave **Mirror notices to desktop** on in the Android
+hub. When the phone shows "Account B · 3 unread", the desktop tray says it too — the same moment,
+instead of at the desktop's next check (which can be minutes later for a resting page). Only the
+account label and the count cross the encrypted link; message text and sender names stay on the phone.
+Mirrored notices arrive as **Phone · …** cards in Alerts and respect Bop's message-sound setting. Turn
+the toggle off on either side to stop mirroring; it rides the notes pairing, so unpairing stops it too.
+
+## What the verification harnesses pin
+
+The two Electron smoke suites run in CI on every push (`.github/workflows/ci.yml`, "Desktop (Electron
+smoke and perf pins)") with their reports uploaded as artifacts. `desktop/tools/perf-regression.js`
+enforces the machine-independent budgets from those reports — a message event never rewrites the note
+store, an idle monitor polls nothing, stopping closes every pane/watcher/retry, the settings store stays
+small — and reports RAM and process counts without judging them, because those move with the machine.
+Both harnesses also pin their language to English: they assert the words of the English UI whatever the
+host system speaks.

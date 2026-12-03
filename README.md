@@ -87,12 +87,14 @@ sha256sum Bop-0.3.0-setup.exe
    double-click does, **a picture of your own** (any PNG, JPEG, WebP, BMP, GIF or SVG), and whether it
    floats over full-screen apps. Press it anywhere and drag — it stays exactly where you let go.
 6. **Settings → Startup, tray & background pages** keeps Bop running from sign-in, so it is already
-   listening before the first message arrives, and sets **how many pages stay running at once** (3, 5, 8 or
-   all of them — **three by default**, which measured 992–1004 MB across ten processes on this machine).
+   listening before the first message arrives, and sets **how many pages stay running at once** (2, 3, 5,
+   8 or all of them — **two by default**, the budget that measured about 660 MB across eight processes on
+   this machine; three measured 992–1004 MB and each extra page returns roughly 90 MB and one process).
    The panes above that limit go to sleep instead of piling up: the space keeps its sign-in, its
    cookies and its place in the list, its card stays quiet only if its watch is off, and opening it again
    wakes it. A sleeping space is labelled *asleep* on its card rather than looking like one that was never
    opened, and choosing a bigger number in Settings wakes the pages it can now afford.
+7. **Settings → App spaces** makes a second, parallel Bop — see *Parallel app spaces* below.
 
 ![Bop's own reminder card](docs/evidence/desktop-portable/reminder-019.png)
 
@@ -118,6 +120,43 @@ offers **Open Messenger app** and **Open outside Bop** rather than pretending it
   </tr>
 </table>
 
+## Parallel app spaces — many Bops, one install
+
+A *space* is one signed-in account. An **app space** is a whole Bop of its own: its own spaces, its own
+saved logins, its own notes, pictures and settings. It is the parallel-space idea applied to Bop itself —
+a second copy of the app beside the first, with nothing shared between them but the launcher's little
+registry of names.
+
+- **Opening Bop is opening an app space.** There is no picker in between: a plain launch goes straight
+  into the one you used last.
+- **Nothing crosses.** No cookie, login, note, picture or watch moves between app spaces. The *Main* app
+  space is the profile this install has always had, so upgrading keeps every login you had — and it is
+  permanent, because it is that profile.
+- **Desktop: two Bops run side by side.** *Open beside* starts a second, independent Bop next to the one
+  you have — its own tray icon, its own bubble, its own windows, its own single-instance handshake — while
+  *Switch* closes this copy and reopens in the other app space. Two parallel copies were measured running
+  at once on this machine, each with its own Chromium profile on disk (`%APPDATA%\Bop\app-spaces\<name>`).
+- **Android: one at a time, switched from Settings.** *Switch* closes this app space's open pages and
+  reopens the hub inside the other one; the phone keeps each app space's web logins in its own WebView
+  storage (`work_messenger_a` beside `messenger_a`). Deleting an app space erases its whole profile and
+  nothing else.
+
+Settings → *App spaces* creates, renames, switches and deletes them; a shortcut or `--app-space=<name>`
+launches straight into a named one.
+
+## Every day
+
+- **Ctrl+Alt+B** shows or hides the hub from anywhere; **Ctrl+K** jumps to any space by name.
+- **Tiếng Việt / English** — Settings → Appearance → Language, `System` follows your OS. The hub, the
+  guide and the tray menus are fully Vietnamese; the pages you open speak their own site's language.
+- **Phone notices on the desktop** — pair the phone with LAN sync and the desktop tray says "Account B ·
+  3 unread" the moment the phone does, instead of at its next check. Only a label and a count cross.
+- **Updates** — Settings → Updates notices a newer release and opens the release page in your browser.
+  Nothing is downloaded or replaced by itself: the builds are unsigned yet.
+- **Quiet by design** — one page runs at a time (watched spaces never sleep), caches are capped while it
+  runs and **thrown away entirely when it closes**; every knob (live pages, cache budget, hotkey,
+  language) is in Settings.
+
 ## What Bop is, and what it is not
 
 Read this part before installing. Everything below is measured, not promised.
@@ -129,6 +168,12 @@ Read this part before installing. Everything below is measured, not promised.
   through notification access. The Android Guide says so in the app, on purpose.
 - **An unread marker is a count, not a message.** A tab title or a badge is an aggregate: a dot marker or
   an unchanged count cannot say *which* message is new. Cards are partial, never a full inbox.
+- **Bop bounds its own disk, and keeps nothing after it closes.** The disposable bytes — page caches,
+  the engine's compiled-script caches, the sites' own offline caches — are capped while Bop runs
+  (64 MB per profile by default, 64 MB per engine cache directory, swept hourly) and **emptied to zero
+  at every quit**. Cookies, saved logins, notes and website data are never candidates. Measured on one
+  real profile: 1.9 GB of caches before these bounds; the sweep freed 852 MB and the quit purge took
+  the rest to zero (842 MB in one run).
 - **Background delivery is best effort on both platforms.** Desktop keeps loaded spaces alive while it is
   hidden in the tray. Android may suspend or kill an off-screen web session, and cannot push for a web
   session at all. Doze suspends timers. No amount of storage or settings changes that.

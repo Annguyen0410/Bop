@@ -38,6 +38,45 @@ jobs:
       - name: Unit and integration tests
         run: npm test
 
+  smoke:
+    name: Desktop (Electron smoke and perf pins)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install
+        run: npm ci
+      # The end-to-end harness: real windows, real pages, real IPC — the suite a unit test cannot be.
+      - name: Smoke
+        run: npm run smoke
+      # The monitor harness: notifications, the persistence stores, and that stopping really stops.
+      - name: Monitor smoke
+        run: npx electron . --bop-monitor-smoke
+      # Machine-independent budgets only (bytes and counts); RAM and wall-clock are reported, not judged.
+      - name: Perf pins
+        run: node tools/perf-regression.js
+      - name: Collect smoke reports
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p smoke-reports
+          cp -r "$APPDATA/Bop/smoke/." smoke-reports/ 2>/dev/null || true
+      - name: Smoke reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-reports
+          path: smoke-reports/**
+          if-no-files-found: ignore
+          retention-days: 7
+
   android:
     name: Android (JVM tests and debug build)
     runs-on: ubuntu-latest

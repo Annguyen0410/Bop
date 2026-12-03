@@ -69,3 +69,190 @@ runner out of the product file. **Not done in this session** — a rushed extrac
 `docs/proposal-update-signing.md`. Signing first, then `electron-updater` on GitHub Releases, portable
 users get a link not an update, and the privacy text gains the update check in the same commit as the
 code. Not implemented: adding the first runtime dependency to the desktop app is a product decision.
+## 2026-11-29 — Parallel app spaces, and what "parallel" means per platform
+
+An app space is a whole Bop of its own — spaces, logins, notes, settings — beside the others, and a
+plain launch goes straight into the last one used. The isolation is structural on both builds: on
+desktop each app space is its own `userData` directory (the Main one *is* the existing profile, so an
+upgrade keeps every login), which also makes Electron's per-`userData` single-instance lock mean
+"one running instance **per app space**" — so two app spaces run side by side for free while a second
+launch of the same one still hands over to the running copy. On Android the same rule is a storage
+namespace (`work_messenger_a` beside `messenger_a`, per-app-space settings and index files), but the
+phone *switches* between app spaces instead of running two, because a slot's WebView storage suffix is
+fixed when its process starts and the manifest names each slot's process. A switch therefore closes
+every web process and any open dynamic slot first — a stale slot must never serve one app space's page
+out of another's cookie jar. The registry shared between app spaces carries ids, names and the active
+id, and nothing else.
+*Changed by:* a reason to run two whole Bops at once on a phone, which would need per-app-space process
+names in the manifest and is a different app.
+
+## 2026-11-29 — The memory and disk budgets came down, with a one-time repair
+
+Default live pages 3 → 2 and default HTTP-cache budget 512 → 256 MiB. The measured basis is the one
+already in this log and in [desktop.md](desktop.md): each sleeping page returns roughly 90 MB and one
+process, and cache bytes are re-downloadable while cookies and logins are not. Both numbers stay user
+choices (2/3/5/8/all; 128–1024 MiB), and both carry the old default in every settings file written
+before today — a default, not a choice — so those files are repaired once to the new number and keep
+whatever the owner picks from then on. The smoke harness raises the page budget for its own four
+fixture pages, the same knob a user turns; the defaults are pinned in tests instead.
+*Changed by:* a machine where 190 MB matters less than three pages listening, which is one Settings
+click away and needs no code change.
+
+## 2026-11-29 — A closed web space on Android gives its process back
+
+`MessengerWebActivity.onDestroy` kills its own process when the screen is finishing and the process is
+one of the slot processes. The browser lived only in that process, and leaving it behind kept tens of
+MB of renderer and engine state cached until Android got around to reclaiming it. A configuration
+change (`isFinishing` false) keeps the process for the rebuilt screen, dynamic slots share the hub's
+process and are never in the list, and nothing is lost: the cookies and the saved login are on disk in
+that slot's profile, and reopening is a page load. The desktop side of the same idea is the open pane
+being marked invisible while the hub sits in the tray: it stops compositing, reports itself hidden —
+which is the state a chat page notifies from — and repaints on restore.
+*Changed by:* evidence that reopening a closed space costs more than the RAM it saves, which the
+measurements in [desktop.md](desktop.md) would then have to show.
+
+## 2026-11-29 — The caches that actually ate the disk, and what now bounds them
+
+A real profile measured 1.9 GB: 1 153 MB of engine caches (V8 code cache alone 1 088 MB, 302 MB in one
+space) and 771 MB of disposable page caches, of which one space held 277 MB of service-worker offline
+caches. Nothing in the app could reach any of it before this round. Two bounds, both aimed at bytes
+that are re-downloadable copies and nothing else:
+
+1. **Engine caches are swept** — an allow-list of disposable directories (code cache, GPU/shader
+   caches, blob store; on Android also the WebView HTTP-cache directory) with two rules per
+   directory: nothing untouched for 14 days, and 64 MB at most, least-recently-used first. One sweep
+   on the real profile freed 852 MB and left every cookie, note and setting in place. The
+   allow-list is closed on purpose: a directory that is not named in it is never walked into, because
+   guessing at engine layouts is how a sweep eats somebody's profile.
+2. **The disposable-cache budget grew a second door.** It measured the HTTP cache; it now measures the
+   service-worker caches with it and evicts both through the engine's own APIs until the aggregate
+   fits — 256 MB by default. Deleting files under a running engine is how a cache index gets
+   desynced, so the budget clears through `clearCache` / `clearStorageData({storages:['cachestorage']})`
+   and the sweep only ever removes files the engine is not holding (locked files are skipped and
+   retried at the next sweep).
+
+Cookies, local storage, IndexedDB, Service Worker *registrations*, saved logins and everything Bop
+writes stay outside both mechanisms, in code and in the Settings copy. The cost is stated in the same
+place: a page compiles its scripts again the next time it opens.
+*Changed by:* evidence that any of these bytes turn out to be load-bearing, which the measurements in
+[desktop.md](desktop.md) would then have to show.
+
+## 2026-11-29 — Spellcheck stays where words are typed
+
+`spellcheck: false` on the hub's own surfaces — dashboard, bubble, space menu, reminder card — because
+none of them is a place where prose is written and every spellcheck-enabled renderer pays for a
+dictionary it never shows. Quick notes keeps it: that is the one surface with free text in it.
+*Changed by:* a field in the hub where a user writes sentences and wants them checked.
+
+## 2026-11-30 — The settings store is sealed through the async key store
+
+Electron 45 deprecated the synchronous `safeStorage` spellings the stores were sealed with, and the
+deprecation is a warning on every read and write until the API goes away in a release the project pins
+exactly. The stores are now sealed with `encryptStringAsync` / `decryptStringAsync`, the OS key store is
+asked once at start-up (`isAsyncEncryptionAvailable`) instead of on every operation, and a key rotation
+reported by `shouldReEncrypt` is followed instead of ignored. Because sealing is async, saves are
+serialised through one queue — two writes can never interleave in one file — and the quit path waits for
+the last write instead of firing it and hoping: a quit must never leave the settings one save behind the
+state the user just saw. Four call sites that branched on the old synchronous true/false now await the
+same answer, and the note-sync server acknowledges a merged collection only after that await succeeds.
+*Changed by:* Electron removing the sync API without the project moving, or evidence that a queued write
+loses a save the synchronous one kept.
+
+## 2026-11-30 — The phone's notices cross to the desktop tray
+
+A resting desktop page learns about messages at its next check — up to seven minutes later, because
+that is the retry ladder the desktop lives on. The paired phone is already looking at the account and
+already decided to notify, so its notice now crosses the same encrypted notes link (`action:"mirror"`)
+and becomes the desktop's alert and OS notification. What crosses is the account label and the chat
+count — `normalizeMirror` refuses anything else, so message text and sender names physically cannot
+reach the desktop. A repeat of the same words is silenced by the same notify log that stops the web
+pages ringing twice, and a silent update or a re-post is not news, so it is not mirrored. Both ends are
+switchable: the Android hub has "Mirror notices to desktop", the desktop shows what arrived as "Phone ·
+Account" alerts. It rides the notes pairing, so there is no second key, no second port and no second
+threat model.
+*Changed by:* the desktop pages learning to receive push (they cannot today), or a measured problem
+with mirroring counts across the link.
+
+## 2026-11-30 — Updates are a link until the builds are signed
+
+Settings → Updates exists now, and it does the honest half of `docs/proposal-update-signing.md`: it
+checks the project's own GitHub release page every six hours and opens that page in the user's browser
+when something is newer. It never downloads or replaces a binary. That is deliberate — an updater that
+silently swaps an unsigned executable is the supply chain the security work refuses, and the proposal
+itself orders signing first. The feed is input: a garbled tag is never "newer", and a release URL that is
+not `https://github.com/...` is never opened (pinned in `parseRelease`, and every external link still
+goes through the one validated hand-off the app has). `updatePlan` names the mode so the applying half
+can slot in behind signing without changing these answers.
+*Changed by:* the signing keys existing, at which point the installed build can become 'auto'.
+
+## 2026-11-30 — One key brings the hub up; Ctrl+K jumps
+
+A global shortcut (Ctrl+Alt+B / ⌘+Alt+B) shows or hides the hub from anywhere in the system, and Ctrl+K
+inside the hub opens a typed jump list over every space. Both are the keys other tools already use for
+these jobs, and both are settings: the global combo is registered only while the setting is on, and one
+that another application owns is not fought over — the settings row says so instead of pretending.
+*Changed by:* a conflicting use of either key showing up in practice.
+
+## 2026-11-30 — The hub speaks Vietnamese and English
+
+The language is a setting (`system`, `en`, `vi`), `system` following the operating system, and the
+translation layer is gettext style in `src/i18n.js`: the English string is its own key, so a missing
+translation is the original text and a half-done catalog cannot blank a screen. Vietnamese is complete
+for the hub, the guide and the tray menus. Two lessons are pinned here because both bit during the work.
+First, the catalog file runs as a plain script in the dashboard *and* as a module in the main process,
+so it must be an IIFE: a top-level `function t` there collided with the renderer's own binding and the
+SyntaxError silently killed `app.js` entirely — jsdom never saw it because eval isolates scope, and only
+the real window did. Second, the smoke harnesses pin their language to English; a host with another
+locale would otherwise change the words every assertion matches on.
+*Changed by:* adding a language — which is one more object in the catalog and nothing else.
+
+## 2026-11-30 — The smoke suites run in CI with machine-independent perf pins
+
+The Electron smoke harnesses (54 real steps, and the monitor harness for notifications, persistence and
+stop-really-stops) were commands a person had to remember to run; they are a CI job now, on Windows,
+with their reports uploaded. Alongside them, `tools/perf-regression.js` enforces budgets that hold on
+every machine — a message event never rewrites the note store, an idle monitor polls nothing, stopping
+leaves nothing running, the settings store stays small — and deliberately does *not* pin wall-clock or
+RAM, which flake on shared runners and teach nobody to trust the pin. The smoke reports print those
+numbers; they are context, not verdicts.
+*Changed by:* a budget in `perf-regression.js` proving wrong on a real machine, which is a test change
+and a decision, not a CI tweak.
+
+## 2026-11-30 — Nothing is kept after Bop closes, and the gauge is the disk
+
+The user's ask was blunt: lighter on RAM, VRAM and disk, no lag, and **no cache kept at all**. What
+followed was mostly measurement, and measurement kept finding the policy already written down was not
+the policy on disk. On one real profile: 508 MB of engine caches, 510 MB of HTTP caches and 265 MB of
+sites' offline stores — after two rounds of "bounded" caches. Three measured facts explain it:
+
+1. **The engine's cache gauge lies.** `getCacheSize()` reported about 2 MB per space while the space's
+   cache directory held hundreds, so the disk budget evicted nothing. A disk budget now measures the
+   disk (`httpCacheDir` + the offline stores), with the API number only as a floor for bytes not yet
+   flushed.
+2. **One hung engine call froze the whole policy.** `clearStorageData({storages:['cachestorage']})` hung
+   forever on that profile; the budget job awaited it and never finished, so every later check no-op'd
+   behind the job that would never end. Every engine call is now bounded by a timeout — a hung call is
+   one skipped step, not a frozen budget.
+3. **Nothing cleared at quit.** With the two above fixed, the quit purge emptied the profile to zero
+   (842 MB in one run). It runs in two doors: the engine's own APIs while the engine is up, and — at
+   `will-quit`, engine stopped — the files themselves, including the HTTP cache and offline stores that
+   are never file-touched while a session may run. Android's hub does the same on exit.
+
+Around that, the defaults moved once more: live pages **2 → 1** (a watched space never sleeps, so
+monitoring is untouched; the knob is 1, 2, 3, 5, 8, unlimited) and the cache budget **256 → 64 MB**,
+both repaired once in old settings files exactly like every earlier default move, both pinned by tests.
+The engine sweep runs hourly instead of daily. What all of this costs is said in the UI and here: a page
+compiles its scripts and may fetch its bytes again the first time it opens in a new session. Cookies,
+saved logins, local storage, IndexedDB, notes and settings are outside every step — and the test suite
+pins the negative too: the sweep and the purge may only ever name directories that are re-creatable
+accelerators.
+*Changed by:* a measurement showing one of these bounds failing again, which is a test to add and a
+number to re-measure, not a reason to keep a cache.
+
+## 2026-11-30 — A verification run must leave what a real quit leaves
+
+The smoke harnesses exit through `app.exit`, which skips `will-quit` — and they exit with their windows
+open, so the engine still holds the cache files and every delete reads as "locked". The harness now
+destroys its windows first (the exact state a real `will-quit` sees), purges, then exits. Verification
+that leaves a different disk than the product is verification of something else.
+*Changed by:* nothing; this one is a rule.

@@ -43,3 +43,12 @@ desktop/smoke-run.log
 tools/notifier-fixture/build/
 tools/notifier-fixture/.gradle/
 tools/notifier-fixture/local.properties
+
+# Machine artifacts that review and build runs leave behind: a JVM replay dump from a Gradle/kotlinc
+# debugging session in the repo root, and local build output from the notifier fixture app.
+replay_pid*.log
+tools/notifier-fixture/**/build/
+
+# New lab evidence is never committed again (the historical blobs stay until a release carries the
+# archive): docs/proposal-evidence-storage.md owns the policy and the migration.
+experiments/**/evidence/
