@@ -27,7 +27,7 @@ let avatarError = '';
 let appSpaceError = '';
 
 // Sidebar section names come from the same catalog as everything else; the ids stay English.
-const PAGE_LABEL = { spaces: 'Spaces', alerts: 'Alerts', notes: 'Notes', settings: 'Settings', guide: 'Guide' };
+const PAGE_LABEL = { spaces: 'Spaces', live: 'Live', alerts: 'Alerts', notes: 'Notes', vault: 'Vault', settings: 'Settings', guide: 'Guide' };
 
 const esc = (value) => String(value == null ? '' : value)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -170,9 +170,18 @@ function card(space) {
 
 function renderPage() {
   if (page === 'spaces') return renderSpaces();
+  if (page === 'live') return renderLive();
   if (page === 'alerts') return renderAlerts();
   if (page === 'notes') return renderNotes();
+  if (page === 'vault') {
+    // The vault's rows live outside the shared snapshot on purpose (no password ever rides along),
+    // so they are fetched once and redrawn after every action.
+    if (vaultEntries === null) void refreshVault();
+    return renderVault();
+  }
   if (page === 'settings') return renderSettings();
+  // Every other page leaves the live panes behind: they belong to the Live page's rectangles only.
+  liveLayoutOff();
   return renderGuide();
 }
 
@@ -856,6 +865,141 @@ function openWatch(id) {
   });
 }
 
+// --- multi-live grid ("Đa Live") and the email vault — Bop 2.5.0 ---------------------------
+//
+// The live cells drawn here are placeholders: the tiles themselves are native panes laid over
+// these rectangles by the main process, exactly the way an open space pane covers the main pane.
+// measureLiveGrid reports where the rectangles are and nothing else crosses — no page content,
+// ever. The vault's rows come from their own bridge call and carry no password in any form.
+
+let liveZoomed = null;      // which tile is maximised; null is the 2 × 2 grid
+let liveDraftType = null;   // the picker's manual choice; null means "detect from the link"
+let liveLayoutSent = false; // only tell main when the answer actually changes
+let vaultEntries = null;
+let vaultRevealed = null;   // {id, password}, shown only until the next render hides it
+
+function liveStatusWord(slot) {
+  if (!slot.started) return t('Stopped · press Start to load the page');
+  if (slot.status === 'loading') return t('Loading…');
+  if (slot.status === 'login') return t('Sign-in needed · press Sign in');
+  if (slot.status === 'error') return slot.error || t('The page failed to load.');
+  if (slot.status === 'live-page') return t('Live page loaded · playback not verified');
+  return t('Page loaded · live status not verified');
+}
+
+function liveCell(slot) {
+  const big = liveZoomed === slot.index;
+  const hidden = liveZoomed != null && !big;
+  const has = !!slot.url;
+  return `
+    <div class="card" style="padding:12px;${hidden ? 'display:none;' : ''}">
+      <div data-live-cell="${slot.index}" style="height:${big ? '520px' : '210px'};border-radius:14px;background:rgba(127,127,127,.12);display:flex;align-items:center;justify-content:center;padding:10px;text-align:center">
+        ${slot.started ? '' : `<span class="count">${has ? esc(liveStatusWord(slot)) : t('Empty tile · paste a link below')}</span>`}
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px">
+        <strong style="margin-right:auto">${esc(slot.label || t('Tile {n}', { n: slot.index + 1 }))}</strong>
+        <span class="count">${esc(liveStatusWord(slot))}</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        ${has && !slot.started ? `<button class="pill" data-live-action="start" data-live-index="${slot.index}">${t('Start')}</button>` : ''}
+        ${has && slot.started ? `<button class="pill" data-live-action="stop" data-live-index="${slot.index}">${t('Stop')}</button>` : ''}
+        ${has && slot.started ? `<button class="ghost" data-live-action="reload" data-live-index="${slot.index}">${t('Reload')}</button>` : ''}
+        ${has && slot.started && slot.status === 'login' ? `<button class="pill" data-live-action="login" data-live-index="${slot.index}">${t('Sign in')}</button>` : ''}
+        ${has && slot.started ? `<button class="ghost" data-live-action="mute" data-live-index="${slot.index}">${slot.muted ? t('Muted · press for sound') : t('Sound on · press to mute')}</button>` : ''}
+        ${has ? `<button class="ghost" data-live-action="zoom" data-live-index="${slot.index}">${big ? t('Back to grid') : t('Maximise')}</button>` : ''}
+        ${has ? `<button class="ghost" data-live-action="remove" data-live-index="${slot.index}">${t('Remove')}</button>` : ''}
+      </div>
+    </div>`;
+}
+
+function renderLive() {
+  // Always four cells, even against a snapshot that predates the feature: an empty grid must look
+  // like an empty grid, not like a missing page.
+  const slots = [0, 1, 2, 3].map((index) => (state.liveSlots || [])[index]
+    || { index, type: null, url: '', label: '', muted: true, started: false, status: 'idle', error: null });
+  el('main').innerHTML = `
+    <section class="hero">
+      <div class="eyebrow">${t('MULTI-LIVE · BOP 2.5.0')}</div>
+      <h1>${t('Four lives at once.')}</h1>
+      <div class="hero-row">
+        <span class="count">${t('TikTok · YouTube · Facebook · any page · HLS/DASH. Each tile plays the official page itself — no stream is ever extracted.')}</span>
+      </div>
+    </section>
+    <div class="card" style="padding:14px;margin-top:16px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="live-type" style="padding:10px 12px;border-radius:12px">
+          <option value="">${t('Auto (from link)')}</option>
+          <option value="TIKTOK_WEB">TikTok</option>
+          <option value="YOUTUBE_WEB">YouTube</option>
+          <option value="FACEBOOK_WEB">Facebook</option>
+          <option value="WEB">${t('Any web page')}</option>
+          <option value="HLS">HLS</option>
+          <option value="DASH">DASH</option>
+        </select>
+        <input id="live-url" placeholder="${t('Live link or share link')}" style="flex:1;min-width:220px;padding:10px 12px;border-radius:12px" />
+        <input id="live-label" placeholder="${t('Label (optional)')}" style="width:180px;padding:10px 12px;border-radius:12px" />
+        <button class="pill" id="live-add">${t('＋ Add & start')}</button>
+      </div>
+      <div class="count" id="live-hint" style="margin-top:8px">${t('Pasting a link picks its platform; a choice you make here wins from then on.')}</div>
+    </div>
+    <div class="live-cells" style="display:grid;grid-template-columns:${liveZoomed != null ? '1fr' : '1fr 1fr'};gap:12px;margin-top:14px">
+      ${slots.map((slot) => liveCell(slot)).join('')}
+    </div>
+    <div class="note">${t('Saved tiles come back after a restart as slots only — nothing loads until you press Start. Sound stays off per tile until you turn it on.')}</div>`;
+
+  const typeSelect = el('live-type');
+  typeSelect.value = liveDraftType || '';
+  typeSelect.addEventListener('change', () => { liveDraftType = typeSelect.value || null; });
+  liveMeasure();
+}
+
+function vaultRow(entry) {
+  const open = vaultRevealed && vaultRevealed.id === entry.id;
+  const shown = open ? vaultRevealed.password : '••••••••';
+  return `
+    <div class="card" style="padding:14px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <strong style="margin-right:auto">${esc(entry.email)}</strong>
+        ${entry.label ? `<span class="count">${esc(entry.label)}</span>` : ''}
+      </div>
+      <div style="margin:8px 0;font-family:monospace">${esc(shown)}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="pill" data-vault-action="${open ? 'hide' : 'reveal'}" data-vault-id="${esc(entry.id)}">${open ? t('Hide') : t('Reveal')}</button>
+        <button class="ghost" data-vault-action="copy" data-vault-id="${esc(entry.id)}">${t('Copy password')}</button>
+        <button class="ghost" data-vault-action="remove" data-vault-id="${esc(entry.id)}">${t('Remove')}</button>
+      </div>
+    </div>`;
+}
+
+function renderVault() {
+  const entries = vaultEntries || [];
+  el('main').innerHTML = `
+    <section class="hero">
+      <div class="eyebrow">${t('THE VAULT · BOP 2.5.0')}</div>
+      <h1>${t('Your email passwords, sealed.')}</h1>
+      <div class="hero-row">
+        <span class="count">${t('Sealed with this PC’s own key store before the disk ever sees them. Nothing is sent anywhere.')}</span>
+      </div>
+    </section>
+    <div class="card" style="padding:14px;margin-top:16px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="vault-email" placeholder="${t('Email')}" style="flex:1;min-width:200px;padding:10px 12px;border-radius:12px" />
+        <input id="vault-password" type="password" placeholder="${t('Password')}" style="width:180px;padding:10px 12px;border-radius:12px" />
+        <input id="vault-label" placeholder="${t('Note (optional)')}" style="width:170px;padding:10px 12px;border-radius:12px" />
+        <button class="pill" id="vault-add">${t('Save')}</button>
+      </div>
+      <div class="count" id="vault-error" style="margin-top:8px"></div>
+    </div>
+    ${entries.length ? entries.map(vaultRow).join('') : `<div class="empty" style="margin-top:18px">${t('Nothing here yet. Save an email and its password above.')}</div>`}
+    <div class="note">${t('The trade-off, stated plainly: the key never leaves this PC and there is no recovery. Change PC or Windows account and these entries cannot be decrypted — you re-enter them instead of anyone being able to open them for you.')}</div>`;
+}
+
+async function refreshVault() {
+  if (!window.bop.vault) return;
+  vaultEntries = await window.bop.vault.list();
+  if (page === 'vault') render();
+}
+
 // --- wiring ----------------------------------------------------------------------------------
 function onClick(event) {
   const target = event.target.closest('[data-open],[data-edit],[data-watch],[data-ack],[data-stop],[data-delete],#close-space,#new-space');
@@ -975,5 +1119,125 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
 window.bop.onChanged((next) => { state = next; render(); });
 window.bop.onFocusSpace((id) => { page = 'alerts'; render(); });
 window.bop.onHostRequest(askHostPermission);
+
+// --- multi-live and vault (2.5.0) -----------------------------------------------------------
+
+/** Where the four live panes belong, straight from the DOM that owns the layout. */
+function liveMeasure() {
+  if (page !== 'live' || !window.bop.live) return;
+  const cells = [0, 1, 2, 3].map((index) => {
+    const node = document.querySelector(`[data-live-cell="${index}"]`);
+    if (!node) return null;
+    const rect = node.getBoundingClientRect();
+    return rect.width > 1 ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
+  });
+  window.bop.live.layout({ active: true, cells });
+  liveLayoutSent = true;
+}
+
+/** The panes step out when the Live page is not what the window is showing. */
+function liveLayoutOff() {
+  if (!liveLayoutSent || !window.bop.live) return;
+  liveLayoutSent = false;
+  window.bop.live.layout({ active: false, cells: [] });
+}
+
+async function onLiveAction(button) {
+  if (!window.bop.live) return;
+  const index = Number(button.dataset.liveIndex);
+  const action = button.dataset.liveAction;
+  if (action === 'zoom') {
+    // Maximising is a layout this page draws: one big rectangle for the chosen tile and none for
+    // the rest, which is exactly what main parks the other panes on.
+    liveZoomed = liveZoomed === index ? null : index;
+    render();
+    return;
+  }
+  if (action === 'start') await window.bop.live.start(index);
+  else if (action === 'stop') await window.bop.live.stop(index);
+  else if (action === 'reload') await window.bop.live.reload(index);
+  else if (action === 'login') await window.bop.live.login(index);
+  else if (action === 'mute') await window.bop.live.toggleMute(index);
+  else if (action === 'remove') {
+    await window.bop.live.remove(index);
+    if (liveZoomed === index) liveZoomed = null;
+  }
+  await refresh();
+}
+
+async function onLiveAdd() {
+  const hint = el('live-hint');
+  const url = el('live-url').value;
+  const label = el('live-label').value;
+  // The same four slots renderLive draws — a snapshot that predates the feature still has four
+  // free tiles, not "all in use".
+  const slots = [0, 1, 2, 3].map((index) => (state.liveSlots || [])[index] || { url: '' });
+  const index = slots.findIndex((slot) => !slot.url);
+  if (index === -1) {
+    hint.textContent = t('All four tiles are in use. Remove one first.');
+    return;
+  }
+  const result = await window.bop.live.add({ index, type: liveDraftType || null, url, label });
+  if (result && result.error) {
+    hint.textContent = result.error;
+    return;
+  }
+  liveDraftType = null;
+  await refresh();
+}
+
+async function onVaultAction(button) {
+  if (!window.bop.vault) return;
+  const id = button.dataset.vaultId;
+  const action = button.dataset.vaultAction;
+  if (action === 'hide') { vaultRevealed = null; render(); return; }
+  if (action === 'reveal' || action === 'copy') {
+    const result = await window.bop.vault.reveal(id);
+    if (!result || result.error || typeof result.password !== 'string') return;
+    // A copy always shows what it copied — a clipboard that silently holds a password is how
+    // passwords end up pasted into the wrong box.
+    vaultRevealed = { id, password: result.password };
+    if (action === 'copy') {
+      try { await navigator.clipboard.writeText(result.password); } catch (_) { /* showing it is the fallback */ }
+    }
+    render();
+    return;
+  }
+  if (action === 'remove') {
+    await window.bop.vault.remove(id);
+    vaultRevealed = null;
+    vaultEntries = await window.bop.vault.list();
+    render();
+  }
+}
+
+async function onVaultAdd() {
+  const error = el('vault-error');
+  const result = await window.bop.vault.add({
+    email: el('vault-email').value,
+    password: el('vault-password').value,
+    label: el('vault-label').value,
+  });
+  if (result && result.error) {
+    error.textContent = result.error;
+    return;
+  }
+  vaultRevealed = null;
+  vaultEntries = await window.bop.vault.list();
+  render();
+}
+
+document.addEventListener('click', (event) => {
+  const liveButton = event.target.closest('[data-live-action]');
+  if (liveButton) return void onLiveAction(liveButton);
+  const vaultButton = event.target.closest('[data-vault-action]');
+  if (vaultButton) return void onVaultAction(vaultButton);
+  if (event.target.closest('#live-add')) return void onLiveAdd();
+  if (event.target.closest('#vault-add')) return void onVaultAdd();
+});
+// The panes follow the cells, so every move of the cells re-measures: a window resize, the main
+// pane scrolling, or the maximise layout swapping one rectangle for four.
+window.addEventListener('resize', () => { if (page === 'live') liveMeasure(); });
+document.addEventListener('scroll', () => { if (page === 'live') liveMeasure(); }, true);
 
 refresh().then(() => setInterval(() => { if (page === 'alerts') render(); }, 30_000));

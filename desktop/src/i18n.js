@@ -439,6 +439,57 @@ Object.assign(VI, {
     'Bop không giữ cache nào sau khi đóng. Trên đường thoát, nó xoá sạch mọi cache có thể tái tạo — HTTP cache của Chromium và bộ nhớ ngoại tuyến (service worker) của các trang qua API gốc của engine, cùng file của engine: bytecode đã biên dịch của script trang, cache GPU và shader — cho app space này và các app space bên cạnh. Trong khi Bop chạy, các cache đó là bộ nhớ làm việc và bị chặn trần: ngân sách đã chọn ở trên cho mỗi không gian, 64 MB cho mỗi thư mục của engine, và mọi thứ quá 14 ngày không đụng tới đều bị xoá. Cookie, đăng nhập, local storage và dữ liệu website được giữ nguyên trong mọi bước này. Cái giá duy nhất được nói thẳng: lần đầu một trang mở trong phiên mới, nó phải biên dịch lại script, và trang vừa bị xoá cache có thể tải lại dữ liệu. Các file chạy portable được giữ riêng trong một thư mục giải nén cố định; bản sao cũ bị bỏ lại sẽ được dọn.',
 });
 
+Object.assign(VI, {
+  // --- multi-live grid ("Đa Live") and the email vault — Bop 2.5.0 ---
+  'Live': 'Đa Live',
+  'Vault': 'Két mật khẩu',
+  'MULTI-LIVE · BOP 2.5.0': 'ĐA LIVE · BOP 2.5.0',
+  'Four lives at once.': 'Bốn live cùng lúc.',
+  'TikTok · YouTube · Facebook · any page · HLS/DASH. Each tile plays the official page itself — no stream is ever extracted.':
+    'TikTok · YouTube · Facebook · trang web bất kỳ · HLS/DASH. Mỗi ô phát chính trang gốc — không bao giờ trích xuất luồng.',
+  'Auto (from link)': 'Tự nhận diện từ link',
+  'Any web page': 'Trang web bất kỳ',
+  'Live link or share link': 'Link LIVE hoặc link chia sẻ',
+  'Label (optional)': 'Tên (tuỳ chọn)',
+  '＋ Add & start': '＋ Thêm & mở',
+  'Pasting a link picks its platform; a choice you make here wins from then on.':
+    'Dán link là tự chọn nền tảng; chọn tay ở đây thì từ sau lựa chọn tay được giữ.',
+  'Empty tile · paste a link below': 'Ô trống · dán link bên dưới',
+  'Tile {n}': 'Ô {n}',
+  'Start': 'Mở',
+  'Stop': 'Tắt',
+  'Reload': 'Tải lại',
+  'Sign in': 'Đăng nhập',
+  'Muted · press for sound': 'Đang tắt tiếng · bấm để bật',
+  'Sound on · press to mute': 'Đang phát tiếng · bấm để tắt',
+  'Maximise': 'Phóng to',
+  'Back to grid': 'Về lưới',
+  'Remove': 'Xoá',
+  'Stopped · press Start to load the page': 'Đã tắt · bấm Mở để tải trang',
+  'Loading…': 'Đang tải…',
+  'Sign-in needed · press Sign in': 'Cần đăng nhập · bấm Đăng nhập',
+  'The page failed to load.': 'Không tải được trang.',
+  'Live page loaded · playback not verified': 'Đã tải trang LIVE · không kiểm chứng được phát',
+  'Page loaded · live status not verified': 'Trang đã tải · không kiểm chứng được trạng thái LIVE',
+  'All four tiles are in use. Remove one first.': 'Cả 4 ô đang dùng. Hãy xoá bớt một ô.',
+  'Saved tiles come back after a restart as slots only — nothing loads until you press Start. Sound stays off per tile until you turn it on.':
+    'Sau khi khởi động lại, các ô chỉ hiện danh sách — không tải gì cho tới khi bạn bấm Mở. Âm thanh mỗi ô vẫn tắt cho tới khi bạn bật.',
+  'THE VAULT · BOP 2.5.0': 'KÉT MẬT KHẨU · BOP 2.5.0',
+  'Your email passwords, sealed.': 'Mật khẩu email của bạn, được niêm.',
+  'Sealed with this PC\u2019s own key store before the disk ever sees them. Nothing is sent anywhere.':
+    'Được mã hoá bằng khoá của chính máy này trước khi chạm đĩa. Không gửi đi đâu cả.',
+  'Email': 'Email',
+  'Password': 'Mật khẩu',
+  'Note (optional)': 'Ghi chú (tuỳ chọn)',
+  'Save': 'Lưu',
+  'Reveal': 'Hiện',
+  'Hide': 'Ẩn',
+  'Copy password': 'Sao chép mật khẩu',
+  'Nothing here yet. Save an email and its password above.': 'Chưa có gì. Lưu email và mật khẩu ở trên.',
+  'The trade-off, stated plainly: the key never leaves this PC and there is no recovery. Change PC or Windows account and these entries cannot be decrypted \u2014 you re-enter them instead of anyone being able to open them for you.':
+    'Đánh đổi nói thẳng: khoá không rời máy này và không có khôi phục. Đổi máy hay đổi tài khoản Windows là không giải mã được — bạn nhập lại, thay vì ai đó có thể mở giúp bạn.',
+});
+
 const catalogs = { en: {}, vi: VI };
 
 let current = 'en';

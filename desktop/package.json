@@ -1,7 +1,7 @@
 {
   "name": "bop-desktop",
   "productName": "Bop",
-  "version": "0.3.0",
+  "version": "2.5.0",
   "description": "Bop for desktop: many messaging accounts, one quiet hub. Separate browser session per space.",
   "author": "Bop",
   "private": true,

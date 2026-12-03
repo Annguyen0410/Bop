@@ -239,6 +239,9 @@ const notesStorePath = () => `${settingsPath()}.notes`;
 const SETTINGS_MAX_BYTES = 1_000_000;
 
 const settingsCodec = require('./settings-codec.js');
+const livePlatform = require('./live-platform.js');
+const { createLiveGrid } = require('./live-grid.js');
+const { Vault } = require('./vault.js');
 
 /**
  * Whether the OS key store can seal the settings, asked **once** at start-up.
@@ -999,6 +1002,91 @@ function spacePreloadPath() {
   return path.join(__dirname, 'space-preload.js');
 }
 
+/**
+ * The multi-live grid ("Đa Live", Bop 2.5.0): up to four tiles, each an official page in its own
+ * WebView profile, laid out by the dashboard over the right-hand side of the window exactly like
+ * an open space pane — the dashboard measures the cells and sends the rectangles here. One
+ * profile per platform (`persist:live-*`) so a TikTok sign-in serves the TikTok tiles and nothing
+ * else. These are ordinary persist partitions, so the "nothing is kept after Bop closes" purge
+ * already sweeps their caches with every other profile Bop owns.
+ */
+const liveGeometry = { active: false, cells: [] };
+
+/** Places the tiles for where the user is right now: live page open, no space pane, no dialog up. */
+function applyLiveLayout() {
+  const visible = liveGeometry.active
+    && !openSpaceId && !modalOpen
+    && !!shellWindow && !shellWindow.isDestroyed() && shellWindow.isVisible() && !shellWindow.isMinimized();
+  liveGrid.setLayout({ active: visible, cells: liveGeometry.cells });
+}
+
+function createLiveTileView({ index, type, partition, emit }) {
+  const view = new WebContentsView({
+    webPreferences: {
+      session: session.fromPartition(partition),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+    },
+  });
+  const contents = view.webContents;
+  contents.on('did-finish-load', () => {
+    const current = contents.getURL();
+    if (!current) return;
+    if (livePlatform.isLoginUrl(current)) emit('login');
+    else if (livePlatform.isLivePageUrl(type, current)) emit('live-page');
+    else emit('other-page');
+  });
+  contents.on('did-fail-load', (_event, code, description, _target, isMainFrame) => {
+    // -3 is a navigation the page itself cancelled — not a failure the user should ever see.
+    if (isMainFrame === false || code === -3) return;
+    emit('error', description || `The page failed to load (code ${code}).`);
+  });
+  shellWindow.contentView.addChildView(view);
+  return {
+    load: (target) => { void contents.loadURL(target); },
+    reload: () => contents.reload(),
+    setMuted: (on) => contents.setAudioMuted(on),
+    setBounds: (rect) => view.setBounds(rect),
+    setVisible: (on) => { if (typeof view.setVisible === 'function') view.setVisible(on); },
+    destroy: () => {
+      try { shellWindow.contentView.removeChildView(view); } catch (_) { /* already gone */ }
+      try { contents.close(); } catch (_) { /* already gone */ }
+    },
+  };
+}
+
+const liveGrid = createLiveGrid({
+  createView: createLiveTileView,
+  onChange: () => broadcast(),
+  persist: (slots) => {
+    if (!state) return;
+    state.liveSlots = slots;
+    saveSettings().catch(() => {});
+  },
+});
+
+/**
+ * The email password vault ("két mật khẩu", Bop 2.5.0). Each password is sealed through the same
+ * OS key store that protects the settings, so the file on disk is useless on any other machine or
+ * Windows account. No master key, no recovery — by design. When the key store is unavailable the
+ * vault refuses to save rather than write a plaintext password (see Vault.add).
+ */
+const vault = new Vault({
+  file: path.join(app.getPath('userData'), 'vault.json'),
+  seal: async (text) => {
+    if (!encryptionAvailable) throw new Error('key-store-unavailable');
+    return String(await safeStorage.encryptStringAsync(text));
+  },
+  open: async (sealed) => {
+    let opened = await safeStorage.decryptStringAsync(sealed);
+    // Same re-key dance the settings use when the key store rotated its key.
+    if (opened.shouldReEncrypt) opened = await safeStorage.decryptStringAsync(sealed);
+    return opened.result;
+  },
+});
+
 function spaceView(id) {
   if (!state.slots.includes(id)) return null;
   if (spaceViews.has(id)) return spaceViews.get(id);
@@ -1230,6 +1318,8 @@ function layout() {
     // Electron build that is also what kept the dashboard itself reporting `hidden`.
     if (typeof view.setVisible === 'function') view.setVisible(onScreen);
   }
+  // The live tiles are panes like any other, so every layout change re-decides where they belong.
+  applyLiveLayout();
 }
 
 /**
@@ -2203,6 +2293,9 @@ function snapshot() {
       pairingCode: state.notesEnabled ? notesSync.makePairingCode(state.notesToken).code : '',
       lastSyncAt: state.notesLastSyncAt || 0, localDirty: state.notesDirty === true },
     slots: spaces.sortedSlots(state),
+    // The multi-live grid's saved list. Slots only — no tile ever loads its page at startup; the
+    // user presses Start and the page is fetched then.
+    liveSlots: liveGrid.slots(),
     enabled: spaces.enabledSpaces(state).map((space) => ({
       ...space,
       accent: spaces.hexColor(space.appId),
@@ -2822,7 +2915,41 @@ function registerIpc() {
   ipcMain.on('bop:modal', (_event, open) => {
     modalOpen = open === true;
     applyViewOrder();
+    // A dialog sits over the dashboard, so the tiles step out of its way while it is up.
+    applyLiveLayout();
   });
+
+  // The multi-live grid ("Đa Live"). The dashboard measures its cells and owns the controls;
+  // main owns the panes and what they load — the same split the space panes use.
+  ipcMain.handle('bop:live-layout', (_event, geometry) => {
+    liveGeometry.active = !!geometry?.active;
+    // The dashboard owns where every tile belongs — grid cell, the whole area while one tile is
+    // maximised, or nothing. Four rectangles is the whole contract.
+    liveGeometry.cells = Array.isArray(geometry?.cells) ? geometry.cells.slice(0, 4) : [];
+    applyLiveLayout();
+  });
+  ipcMain.handle('bop:live-add', (_event, request) => {
+    const index = Number(request?.index);
+    if (!Number.isInteger(index)) return { error: 'No such tile.' };
+    return liveGrid.add(index, { type: request?.type, url: request?.url, label: request?.label });
+  });
+  ipcMain.handle('bop:live-start', (_event, index) => liveGrid.start(Number(index)));
+  ipcMain.handle('bop:live-stop', (_event, index) => liveGrid.stop(Number(index)));
+  ipcMain.handle('bop:live-remove', (_event, index) => liveGrid.remove(Number(index)));
+  ipcMain.handle('bop:live-reload', (_event, index) => liveGrid.reload(Number(index)));
+  ipcMain.handle('bop:live-login', (_event, index) => liveGrid.login(Number(index)));
+  ipcMain.handle('bop:live-mute', (_event, index) => liveGrid.toggleMute(Number(index)));
+
+  // The email password vault. The list carries no password in any form; plaintext crosses the
+  // bridge only as the answer to an explicit reveal.
+  ipcMain.handle('bop:vault-list', () => vault.list().catch(() => []));
+  ipcMain.handle('bop:vault-add', (_event, entry) => vault.add(entry || {}).catch((failure) => ({
+    error: failure && failure.message === 'key-store-unavailable'
+      ? 'This PC\u2019s key store is unavailable, so the password was not saved. Nothing is stored in plain text.'
+      : 'The password could not be saved.',
+  })));
+  ipcMain.handle('bop:vault-reveal', (_event, id) => vault.reveal(id).catch(() => ({ error: 'The password could not be opened.' })));
+  ipcMain.handle('bop:vault-remove', (_event, id) => vault.remove(id).catch(() => ({ error: 'No such account.' })));
 
   // Bubble and menu windows
   ipcMain.on('bop:bubble-click', () => openSpaceMenu());
@@ -4017,6 +4144,11 @@ if (singleInstance) app.whenReady().then(async () => {
   // spelling of the API, before anything reads or writes a store.
   encryptionAvailable = await safeStorage.isAsyncEncryptionAvailable().catch(() => false);
   state = await loadSettings();
+  // The saved multi-live list returns as slots only — no page is fetched at launch (the startup
+  // pin measures exactly that). The user presses Start and the page loads then.
+  for (const [index, slot] of (Array.isArray(state.liveSlots) ? state.liveSlots : []).slice(0, 4).entries()) {
+    if (slot && slot.url) liveGrid.restore(index, slot);
+  }
   applyGlobalHotkey();
   if (app.isPackaged) {
     setTimeout(() => { void checkForUpdates(); }, 30_000).unref();
@@ -4131,6 +4263,8 @@ app.on('before-quit', (event) => {
   if (state && !quitAfterFlush) {
     event.preventDefault();
     quitAfterFlush = true;
+    // The live tiles let go of their engine files first, so the cache purge below can walk them.
+    liveGrid.stopAll();
     // Nothing is kept after Bop closes: the last save is flushed first, then every disposable cache
     // goes — see [purgeDisposableCaches] for the exact list and the one cost it takes.
     saveSettings().catch(() => {})

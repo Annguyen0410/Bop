@@ -144,7 +144,7 @@ registry of names.
 Settings → *App spaces* creates, renames, switches and deletes them; a shortcut or `--app-space=<name>`
 launches straight into a named one.
 
-## Đa Live and the email vault — Bop 2.5.0 on Android
+## Đa Live and the email vault — Bop 2.5.0
 
 Since **2.5.0** the Android app carries the merged **LiveQuad** feature as the `:live` module: a 2 × 2 grid
 that plays up to four livestreams at once — and it is no longer TikTok-only. One grid can mix platforms:
@@ -162,6 +162,14 @@ never reads cookies or passwords. Every tile has its own mute, reload, zoom and 
 AES-256-GCM under a key held in the phone's Android Keystore that never leaves it. Nothing is sent anywhere,
 and a stolen vault file is useless without that exact phone. That is also the trade-off, stated plainly:
 change phones and the entries cannot be decrypted — by design.
+
+**The desktop got the same two features in the same version.** Its grid is four panes laid over the Live
+page at rectangles the dashboard measures (one WebView profile per platform, sound off until you turn a
+tile's on, nothing loaded until you press Start), and its vault seals each password with `safeStorage`,
+Windows' own key store — the same trade-off in the same words: the key never leaves the PC and there is
+no recovery. The desktop build is `Bop-2.5.0-portable.exe` (run it anywhere) or `Bop-2.5.0-setup.exe`
+(installs it) — both **unsigned** until a code-signing certificate is in place, so SmartScreen will warn
+on first run (see [docs/proposal-update-signing.md](docs/proposal-update-signing.md)).
 
 Install it on the phone that already has Bop as an **update** — `Bop-2.5.0-update.apk`, same application id
 and the same debug signature as the installed copy, versionCode 14. Never uninstall first: that is what

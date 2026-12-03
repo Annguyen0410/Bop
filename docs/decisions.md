@@ -310,3 +310,30 @@ on-device E2E suite still need a plugged-in phone.
 *Changed by:* any future multi-tile or multi-platform feature — the module seam (`:live`) and the
 per-URL `PlatformAdapter` are the pattern; do not move player code back into `:app`, and do not add a
 master key to the vault without rewriting this entry.
+
+## 2026-12-02 — The desktop gets the 2.5.0 twin: a four-pane live grid and the sealed vault
+
+about: the phone's 2.5.0 gained the merged LiveQuad grid and the email password vault; the desktop build
+ships the same two features under the same version instead of staying at 0.3.0. The grid is four
+WebContentsViews laid over the Live page at rectangles the dashboard measures and sends — the split the
+space panes already use: the dashboard owns where things are, main owns the panes. Maximising a tile is
+a layout the page draws (one rectangle for the chosen tile, none for the rest), so main holds no zoom
+state at all. The platform rules (detect, validate, label, sign-in page) are `live-platform.js`, a pure
+port of the Android `:live` module's rules, pinned by unit tests; tiles start muted, and a saved list
+comes back as slots only — nothing loads at launch until the user presses Start.
+
+Decision: the vault seals each password with the same `safeStorage` key store that protects the settings.
+The list the dashboard draws carries no password in any form; plaintext crosses the bridge only as the
+answer to an explicit reveal, and when the key store is unavailable the vault refuses to save rather than
+write a plaintext password. The no-cache guarantee needed no new work — live tiles are ordinary
+`persist:live-*` partitions under the profile root the quit purge already walks (pinned: the sweep
+descends to depth 8, the partitions sit at depth 2).
+
+Verification: desktop 1228 tests green — 18 new on the platform rules, the grid state and the vault, plus
+3 jsdom pins on the two pages — and SMOKE OK (54 steps) after the renderer changes. Both artifacts built:
+`Bop-2.5.0-portable.exe` and `Bop-2.5.0-setup.exe`, still unsigned until a certificate exists (stated in
+the README, not discovered at download). The jsdom bridge is what caught a real bug on the way: against a
+snapshot without saved slots the add form declared all four tiles busy.
+
+*Changed by:* any future desktop feature that draws panes — measure in the dashboard, place in main, and
+keep any state both sides could hold in exactly one of them.

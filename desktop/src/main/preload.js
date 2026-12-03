@@ -66,6 +66,32 @@ contextBridge.exposeInMainWorld('bop', {
   checkUpdates: () => ipcRenderer.invoke('bop:check-updates'),
   openUpdate: () => ipcRenderer.invoke('bop:open-update'),
 
+  // The multi-live grid ("Đa Live", 2.5.0). The dashboard measures its cells and owns the
+  // buttons; main owns the panes and what they load — the split the space panes use. Only layout
+  // geometry crosses this bridge, never page content.
+  live: {
+    layout: (geometry) => ipcRenderer.invoke('bop:live-layout', geometry),
+    add: (request) => ipcRenderer.invoke('bop:live-add', request || {}),
+    start: (index) => ipcRenderer.invoke('bop:live-start', index),
+    stop: (index) => ipcRenderer.invoke('bop:live-stop', index),
+    remove: (index) => ipcRenderer.invoke('bop:live-remove', index),
+    reload: (index) => ipcRenderer.invoke('bop:live-reload', index),
+    // Opens the platform's own sign-in page in the tile; Reload returns to the live link.
+    login: (index) => ipcRenderer.invoke('bop:live-login', index),
+    toggleMute: (index) => ipcRenderer.invoke('bop:live-mute', index),
+    // Tapping the tile that is already maximised returns to the grid.
+    zoom: (index) => ipcRenderer.invoke('bop:live-zoom', index == null ? null : index),
+  },
+
+  // The email password vault ("két mật khẩu", 2.5.0). The list carries no password in any form;
+  // plaintext exists only as the answer to an explicit reveal.
+  vault: {
+    list: () => ipcRenderer.invoke('bop:vault-list'),
+    add: (entry) => ipcRenderer.invoke('bop:vault-add', entry || {}),
+    reveal: (id) => ipcRenderer.invoke('bop:vault-reveal', id),
+    remove: (id) => ipcRenderer.invoke('bop:vault-remove', id),
+  },
+
   acknowledge: (alertKey) => ipcRenderer.invoke('bop:ack', alertKey),
   acknowledgeAll: (id) => ipcRenderer.invoke('bop:ack-all', id || null),
   clearAlerts: () => ipcRenderer.invoke('bop:clear-alerts'),
