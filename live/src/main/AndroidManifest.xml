@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Library manifest for the merged LiveQuad feature ("Đa Live").
+
+  LiveQuad used to ship its own app; since Bop 2.5.0 it is a screen inside Bop, so the
+  launcher intent is gone and the activity is started explicitly by the hub. The per-tile
+  web players need network access and the connectivity check needs ACCESS_NETWORK_STATE
+  (the app manifest also declares both; declaring here keeps the module self-contained).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application>
+        <activity
+            android:name="com.example.twoaccmess.live.LiveQuadActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode"
+            android:exported="false"
+            android:label="@string/livequad_name"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.LiveQuad"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+
+</manifest>

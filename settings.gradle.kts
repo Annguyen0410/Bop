@@ -24,4 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "TwoAccMess"
 include(":app")
+include(":live")
  

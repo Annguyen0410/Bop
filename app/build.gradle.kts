@@ -27,8 +27,8 @@ android {
         applicationId = "com.example.twoaccmess"
         minSdk = 24
         targetSdk = 37
-        versionCode = 13
-        versionName = "2.2.1-bop"
+        versionCode = 14
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -95,6 +95,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation(project(":live"))
     implementation(libs.androidx.webkit)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

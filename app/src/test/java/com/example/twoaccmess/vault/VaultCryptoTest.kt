@@ -1,0 +1,63 @@
+package com.example.twoaccmess.vault
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.security.KeyStore
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+
+/**
+ * Logic mã hoá của két mật khẩu chạy trên JVM bằng khoá AES tạm — cùng đường code với
+ * khoá Android Keystore trên máy thật. Pin: bản mã là `v1:iv:data`, IV khác nhau mỗi lần,
+ * sai khoá/sửa dữ liệu là thất bại chứ không âm thầm cho ra sai.
+ */
+class VaultCryptoTest {
+
+    private val key: SecretKey =
+        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private val crypto = VaultCrypto { key }
+
+    @Test
+    fun sealThenOpenRoundTrips() {
+        val sealed = crypto.seal("mat-khau-bi-mat-123")
+        assertTrue(VaultCrypto.isSealedFormat(sealed))
+        assertEquals("mat-khau-bi-mat-123", crypto.open(sealed))
+    }
+
+    @Test
+    fun everySealUsesAFreshIv() {
+        val first = crypto.seal("cung-mat-khau")
+        val second = crypto.seal("cung-mat-khau")
+        // Cùng dữ liệu nhưng bản mã khác nhau (IV ngẫu nhiên) — không dò được mẫu.
+        assertTrue(first != second)
+        assertEquals(crypto.open(first), crypto.open(second))
+    }
+
+    @Test
+    fun tamperedCiphertextFailsInsteadOfReturningWrongPassword() {
+        val sealed = crypto.seal("mat-khau")
+        val parts = sealed.split(':')
+        val flipped = parts[0] + ':' + parts[1] + ':' + parts[2].dropLast(1) + "x"
+        val result = runCatching { crypto.open(flipped) }
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun wrongKeyFails() {
+        val sealed = crypto.seal("mat-khau")
+        val other = VaultCrypto {
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        }
+        assertTrue(runCatching { other.open(sealed) }.isFailure)
+    }
+
+    @Test
+    fun formatCheckAcceptsOnlySealedStrings() {
+        assertTrue(VaultCrypto.isSealedFormat("v1:abc:def"))
+        assertFalse(VaultCrypto.isSealedFormat(null))
+        assertFalse(VaultCrypto.isSealedFormat("mat-khau-tho"))
+        assertFalse(VaultCrypto.isSealedFormat("v2:abc:def"))
+    }
+}

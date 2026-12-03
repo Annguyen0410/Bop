@@ -280,3 +280,33 @@ never an APK, so no third signature is in circulation; if an install ever says "
 conflict, the fix is a rebuild with the key above, never a reinstall.
 *Changed by:* the day an app store becomes the distribution channel — then the store id and the upload
 key become the installed truth and this entry is rewritten.
+
+## 2026-12-02 — Bop 2.5.0 merges LiveQuad, and the grid is no longer TikTok-only
+
+about: LiveQuad was its own app — a 2 × 2 grid for watching up to four TikTok lives at once. Bop 2.5.0
+merges it into the Android app as the `:live` module ("Đa Live") and widens it in the same move: one grid
+now mixes **TikTok, YouTube, Facebook** (official page WebView), **any other web page** (Instagram, Kick,
+Twitch…) and **HLS/DASH** streams played natively with Media3. The platform is detected from the pasted
+link; a manually picked type always wins afterwards. A second 2.5.0 feature stores email passwords
+("két mật khẩu"): AES-256-GCM under an Android Keystore key that never leaves the phone, decrypted only on
+a button press, never sent anywhere.
+
+Decision: the merge is a **module, not a rewrite**. LiveQuad's architecture, its JVM tests and its rules
+(no stream extraction, official pages only, one shared sign-in per platform) cross the boundary unchanged;
+the hub reaches in through exactly one seam — the `LiveQuadActivity` intent — and `:live` depends on nothing
+from `:app`. Platform knowledge that used to be TikTok-only is now a `PlatformAdapter` resolved per URL/tile,
+and the pure-logic layers (validator, adapters, slot codec, view model) stay testable on the JVM. The vault
+has no master key and no recovery channel by design: change phones and the entries cannot be decrypted —
+that trade-off is stated in the UI and the README, not discovered later. The merged UI keeps LiveQuad's
+Vietnamese strings as code literals (the `localeFilters += listOf("en")` rule only drops library
+translations); the hub stays English — reconciling the two languages is a follow-up, not a 2.5.0 regression.
+
+Verification: `:app` 986 and `:live` 54 JVM tests green (1040 total), `assembleDebug`, `assembleRelease` and
+both androidTest compilations green. `Bop-2.5.0-update.apk` verified with apksigner + aapt2 as the in-place
+update (id `com.example.twoaccmess`, debug cert SHA-1 `dfcf4e…`, versionCode 14) and `Bop-2.5.0-store.apk`
+(id `com.twoaccmess.hub`, `CN=An Nguyen, OU=Bop`) as the store build. Real multi-live playback and the
+on-device E2E suite still need a plugged-in phone.
+
+*Changed by:* any future multi-tile or multi-platform feature — the module seam (`:live`) and the
+per-URL `PlatformAdapter` are the pattern; do not move player code back into `:app`, and do not add a
+master key to the vault without rewriting this entry.

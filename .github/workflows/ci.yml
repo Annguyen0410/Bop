@@ -115,7 +115,7 @@ jobs:
           fi
           printf 'y\n' | sdkmanager --install "$package" >/dev/null
       - name: JVM tests
-        run: ./gradlew :app:testDebugUnitTest --console=plain
+        run: ./gradlew :app:testDebugUnitTest :live:testDebugUnitTest --console=plain
       - name: Debug build
         run: ./gradlew :app:assembleDebug --console=plain
       - name: Test and lint reports

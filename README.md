@@ -144,6 +144,29 @@ registry of names.
 Settings → *App spaces* creates, renames, switches and deletes them; a shortcut or `--app-space=<name>`
 launches straight into a named one.
 
+## Đa Live and the email vault — Bop 2.5.0 on Android
+
+Since **2.5.0** the Android app carries the merged **LiveQuad** feature as the `:live` module: a 2 × 2 grid
+that plays up to four livestreams at once — and it is no longer TikTok-only. One grid can mix platforms:
+
+- **TikTok / YouTube / Facebook** in the official page's own WebView (desktop layout by default). Paste the
+  live link, a share link, or a whole share sentence — the dialog detects the platform for you.
+- **Any other web page** (Instagram, Kick, Twitch, …) in a WebView tile. The tile reports "page loaded" and
+  never guesses a live status it cannot verify.
+- **HLS / DASH** streams you have access to, played natively with Media3 ExoPlayer.
+
+One sign-in per platform, shared by every tile of that platform; sessions live in WebView storage and Bop
+never reads cookies or passwords. Every tile has its own mute, reload, zoom and close.
+
+**Két mật khẩu (email vault)** is new in 2.5.0 too. Store an email's password in the hub: it is sealed with
+AES-256-GCM under a key held in the phone's Android Keystore that never leaves it. Nothing is sent anywhere,
+and a stolen vault file is useless without that exact phone. That is also the trade-off, stated plainly:
+change phones and the entries cannot be decrypted — by design.
+
+Install it on the phone that already has Bop as an **update** — `Bop-2.5.0-update.apk`, same application id
+and the same debug signature as the installed copy, versionCode 14. Never uninstall first: that is what
+destroys the web sessions, and rebuilding with the right key is the fix for any install conflict.
+
 ## Every day
 
 - **Ctrl+Alt+B** shows or hides the hub from anywhere; **Ctrl+K** jumps to any space by name.
@@ -319,7 +342,7 @@ harness, and its settings stay sealed — see [docs/verification.md](docs/verifi
 ```bash
 # Android
 export JAVA_HOME='/c/Program Files/Android/Android Studio/jbr'   # Git Bash / Android Studio JBR
-./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --console=plain
+./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :live:testDebugUnitTest --console=plain
 ```
 
 ```bash

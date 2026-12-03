@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import com.example.twoaccmess.live.LiveQuadActivity
+import com.example.twoaccmess.vault.VaultActivity
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
@@ -55,6 +57,8 @@ private val Ink = Color(0xFF211B38)
 private val Lilac = Color(0xFFE3D9FF)
 private val Lime = Color(0xFFD8F875)
 private val Peach = Color(0xFFFFDBCA)
+private val Sky = Color(0xFFBDE9FF)
+private val Rose = Color(0xFFFFD6E8)
 
 open class MainActivity : ComponentActivity() {
     private var selected by mutableStateOf<AccountId?>(null)
@@ -340,6 +344,17 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MiniTile("Floating bubble", if (state.overlayRunning) "On · tap to stop" else "Off · tap to start", "↗", Lime, Modifier.weight(1f), ::toggleBubble)
                             MiniTile("New chats", "${state.slots.sumOf { state.pending(it) }} observed", "✳", Lilac, Modifier.weight(1f)) { page = "Alerts"; showNativeTools(true) }
+                        }
+                    }
+                    // Tính năng Bop 2.5.0: lưới đa LIVE (LiveQuad hợp nhất) và két mật khẩu email.
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MiniTile("Đa Live", "4 LIVE cùng lúc · TikTok/YouTube/Facebook", "▶", Sky, Modifier.weight(1f)) {
+                                activity.startActivity(Intent(activity, LiveQuadActivity::class.java))
+                            }
+                            MiniTile("Két mật khẩu", "Email & mật khẩu đã mã hoá", "✦", Rose, Modifier.weight(1f)) {
+                                activity.startActivity(Intent(activity, VaultActivity::class.java))
+                            }
                         }
                     }
                     item {
