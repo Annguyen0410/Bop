@@ -344,6 +344,22 @@ For release signing, copy [keystore.properties.example](keystore.properties.exam
 first store publication. The Android build ships **English only** on purpose
 (`androidResources { localeFilters += listOf("en") }`), which also drops 130 KB of library translations.
 
+**Updating an installed copy instead of installing a second app** takes two things Android checks
+separately: the same application id *and* the same signature. A release signed with `keystore.properties`
+has neither — it is a different app by design (store-safe id, upload key). To sideload an update over an
+existing install built from this machine, build with the original id and sign with the debug key the
+install was made with:
+
+```bash
+./gradlew :app:assembleRelease -PpublishApplicationId=com.example.twoaccmess
+apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android \
+  --ks-key-alias androiddebugkey --key-pass pass:android \
+  --out app/build/outputs/apk/release/Bop-update.apk app/build/outputs/apk/release/app-release.apk
+```
+
+Installing that one upgrades the app in place and keeps every signed-in web session; installing the
+store-id build alongside it just creates a second, empty Bop.
+
 ## Repository layout
 
 | Path | What is in it |
