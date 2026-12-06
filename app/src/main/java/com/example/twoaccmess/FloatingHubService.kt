@@ -57,6 +57,8 @@ class FloatingHubService : Service() {
     private var panelParameters: WindowManager.LayoutParams? = null
     private var anchor = BubbleSpot(0, 0)
     private var expanded = false
+    // Danh sách app tự động ([SpaceGroups]) đang được bung trong menu bubble.
+    private val expandedLists = mutableSetOf<String>()
     private var receiverRegistered = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -216,10 +218,25 @@ class FloatingHubService : Service() {
         panel = host
         host.removeAllViews()
         host.addView(panelHeader(state), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
-        val used = state.slots.size
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        state.slots.forEach { id ->
-            rows.addView(accountRow(state, state.account(id)), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ROW_DP)))
+        // Danh sách app tự động ([SpaceGroups]): app nào có hơn 2 space thì hiện thành một dòng list,
+        // bấm vào dòng đó để bung ra các space bên trong.
+        var used = 0
+        SpaceGroups.plan(state.slots.map { state.account(it) }).forEach { entry ->
+            when (entry) {
+                is SpaceGroups.Single -> {
+                    rows.addView(accountRow(state, entry.account), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ROW_DP)))
+                    used++
+                }
+                is SpaceGroups.Group -> {
+                    rows.addView(listRow(state, entry), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ROW_DP)))
+                    used++
+                    if (entry.appId in expandedLists) entry.members.forEach { member ->
+                        rows.addView(accountRow(state, member, indent = true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ROW_DP)))
+                        used++
+                    }
+                }
+            }
         }
         host.addView(ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -295,7 +312,7 @@ class FloatingHubService : Service() {
     }
 
     /** One tappable row per slot: avatar, account name, and how many chats it is holding. */
-    private fun accountRow(state: HubState, account: AccountBinding): View {
+    private fun accountRow(state: HubState, account: AccountBinding, indent: Boolean = false): View {
         val id = account.accountId
         val palette = HubPalette.of(HubThemeStore.dark(this))
         val pending = state.pending(id)
@@ -304,7 +321,8 @@ class FloatingHubService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
-            setPadding(dp(6), 0, dp(6), 0)
+            // A space opened from inside its app's list sits slightly indented, so the list reads as its parent.
+            setPadding(dp(if (indent) 22 else 6), 0, dp(6), 0)
             contentDescription = if (pending > 0)
                 resources.getQuantityString(R.plurals.bubble_row_description_pending, pending, account.app.label, id.name, pending)
             else getString(R.string.bubble_row_description, account.app.label, id.name)
@@ -336,6 +354,56 @@ class FloatingHubService : Service() {
                 setTextColor(if (pending > 0) palette.badge else palette.panelMuted); textSize = 11f
             })
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return row
+    }
+
+    /**
+     * One app's folded list ([SpaceGroups]): the app name, how many spaces it holds and how many chats
+     * are waiting across them. Tapping folds or unfolds the list in place; the bubble never moves.
+     */
+    private fun listRow(state: HubState, group: SpaceGroups.Group): View {
+        val palette = HubPalette.of(HubThemeStore.dark(this))
+        val pending = group.members.sumOf { state.pending(it.accountId) }
+        val accent = group.accent
+        val open = group.appId in expandedLists
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            setPadding(dp(6), 0, dp(6), 0)
+            contentDescription = getString(R.string.bubble_list_description, group.label, group.members.size)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(if (pending > 0) withAlpha(accent, (255 * palette.rowHighlight).toInt()) else Color.TRANSPARENT)
+            }
+            setOnClickListener {
+                if (!expandedLists.remove(group.appId)) expandedLists.add(group.appId)
+                showPanel(HubRepository.state.value)
+            }
+        }
+        row.addView(TextView(this).apply {
+            text = group.label.take(1); setTextColor(HubPalette.onColor(accent)); textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }
+        }, LinearLayout.LayoutParams(dp(30), dp(30)))
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+            addView(TextView(this@FloatingHubService).apply {
+                text = group.label
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(palette.panelText); textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(TextView(this@FloatingHubService).apply {
+                text = getString(R.string.bubble_list_spaces, group.members.size) +
+                    if (pending > 0) " · " + resources.getQuantityString(R.plurals.bubble_row_new_chats, pending, pending) else ""
+                setTextColor(if (pending > 0) palette.badge else palette.panelMuted); textSize = 11f
+            })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply {
+            text = if (open) "▴" else "▾"
+            setTextColor(palette.panelMuted); textSize = 12f; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.MATCH_PARENT))
         return row
     }
 

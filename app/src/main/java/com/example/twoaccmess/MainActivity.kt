@@ -128,6 +128,9 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
     LaunchedEffect(nativeTools) { if (nativeTools) page = "Alerts" else if (page == "Alerts") page = "Spaces" }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    // Danh sách app tự động ([SpaceGroups]): app nào có hơn 2 space thì hiện dưới dạng một list gộp,
+    // bấm vào list để bung ra các space bên trong. Trạng thái mở/đóng chỉ là trạng thái hiển thị.
+    var expandedLists by rememberSaveable { mutableStateOf(setOf<String>()) }
     var noteDraft by rememberSaveable { mutableStateOf("") }
     var noteHost by rememberSaveable { mutableStateOf("") }
     var notePort by rememberSaveable { mutableStateOf("38671") }
@@ -399,20 +402,30 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
                         (filter == null || it.appId == filter) && (query.isBlank() || "${it.label} ${it.app.label} ${it.accountId.name}".contains(query.trim(), true))
                     }
                     item { SectionTitle("Your spaces", "${visible.size}") }
-                    items(visible.chunked(2), key = { row -> row.joinToString { it.accountId.name } }) { row ->
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val lines = SpaceGroups.rows(SpaceGroups.plan(visible), expandedLists,
+                        expandAll = query.isNotBlank() || filter != null)
+                    items(lines, key = { line -> when (line) {
+                        is SpaceGroups.Line.Header -> "list-${line.group.appId}"
+                        is SpaceGroups.Line.Cards -> line.accounts.joinToString { it.accountId.name }
+                    } }) { line -> when (line) {
+                        is SpaceGroups.Line.Header -> AppListGroupCard(line.group, state, line.group.appId in expandedLists,
+                            Modifier.fillMaxWidth().testTag("list-${line.group.appId}")) {
+                                expandedLists = if (line.group.appId in expandedLists) expandedLists - line.group.appId
+                                    else expandedLists + line.group.appId
+                            }
+                        is SpaceGroups.Line.Cards -> BoxWithConstraints(Modifier.fillMaxWidth()) {
                             if (maxWidth < 320.dp) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                row.forEach { account -> SpaceCard(activity, account, state.pending(account.accountId), refreshVersion, Modifier.fillMaxWidth(),
+                                line.accounts.forEach { account -> SpaceCard(activity, account, state.pending(account.accountId), refreshVersion, Modifier.fillMaxWidth(),
                                     { feedback(MessengerWeb.open(activity, account.accountId, account.app)) }, { menu = account.accountId },
                                     if (account.accountId != AccountId.A && account.accountId != AccountId.B) ({ removing = account.accountId }) else null) }
                             } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                row.forEach { account -> SpaceCard(activity, account, state.pending(account.accountId), refreshVersion, Modifier.weight(1f),
+                                line.accounts.forEach { account -> SpaceCard(activity, account, state.pending(account.accountId), refreshVersion, Modifier.weight(1f),
                                     { feedback(MessengerWeb.open(activity, account.accountId, account.app)) }, { menu = account.accountId },
                                     if (account.accountId != AccountId.A && account.accountId != AccountId.B) ({ removing = account.accountId }) else null) }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                                if (line.accounts.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
-                    }
+                    } }
                     if (visible.isEmpty()) item { EmptyCard("No matches", "Try another name, or clear your filter.") }
                     item { OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().testTag("add-space-bottom"), shape = RoundedCornerShape(22.dp)) { Text("＋  New space") } }
                 }
@@ -811,6 +824,24 @@ private object GuideContent {
             if (delete != null) TextButton(delete, Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag("delete-${account.accountId.name}")) {
                 Text("Delete space", color = MaterialTheme.colorScheme.error)
             }
+        }
+    }
+}
+/** One app's automatic list ([SpaceGroups]): tap to fold or unfold every space it owns. */
+@Composable private fun AppListGroupCard(group: SpaceGroups.Group, state: HubState, expanded: Boolean, modifier: Modifier, toggle: () -> Unit) {
+    val accent = Color(group.accent)
+    val pending = group.members.sumOf { state.pending(it.accountId) }
+    Card(modifier.clickable(onClick = toggle), shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(accent.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
+                Text(group.label.take(1), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(group.label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${group.members.size} spaces" + if (pending > 0) " · ${AccountAlerts.badge(pending).orEmpty()} waiting" else "",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(if (expanded) "▴" else "▾", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

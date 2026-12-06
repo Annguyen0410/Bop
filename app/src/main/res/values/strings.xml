@@ -69,6 +69,8 @@
         <item quantity="other">%1$d new chats</item>
     </plurals>
     <string name="bubble_row_bound">Bound · no new chat</string>
+    <string name="bubble_list_spaces">%1$d spaces</string>
+    <string name="bubble_list_description">List %1$s, %2$d spaces. Tap to expand</string>
     <string name="bubble_avatar_description">Account %1$s picture</string>
     <string name="bubble_control_title">Bop floating hub</string>
     <string name="bubble_control_text">Drag to move · tap to choose an account</string>
