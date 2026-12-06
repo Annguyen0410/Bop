@@ -2033,7 +2033,8 @@ function showReminder(alert) {
     deliverReminder();
   }
   clearTimeout(reminderTimer);
-  reminderTimer = setTimeout(hideReminder, popup.POPUP_MS);
+  // The forced update notice never times out ([popup.sticky]); every other card lives [POPUP_MS].
+  reminderTimer = popup.sticky(alert) ? null : setTimeout(hideReminder, popup.POPUP_MS);
 }
 
 /**
@@ -2823,15 +2824,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('bop:check-updates', () => checkForUpdates());
-  ipcMain.handle('bop:open-update', async () => {
-    // Belt and braces: [updates.parseRelease] pinned this URL to https://github.com/ when the feed
-    // arrived, and the link still goes through the one validated hand-off every external link in Bop
-    // uses — so neither a later state change nor a bad feed can turn this into an arbitrary launch.
-    const target = updateInfo && updateInfo.url ? String(updateInfo.url) : '';
-    if (!/^https:\/\/github\.com\//i.test(target)) return { ok: false, error: 'No update page right now.' };
-    const opened = await openExternal(target);
-    return opened.ok ? { ok: true } : { ok: false, error: 'The page could not be opened.' };
-  });
+  ipcMain.handle('bop:open-update', () => openUpdatePage());
 
   ipcMain.handle('bop:open-space', (_event, id) => openSpace(id));
   ipcMain.handle('bop:open-ai-in-browser', async (_event, id) => {
@@ -2902,8 +2895,11 @@ function registerIpc() {
   // hides the card, so the alert stays unread in the list.
   ipcMain.on('bop:reminder-open', (_event, payload) => {
     const id = payload && payload.spaceId;
+    const key = payload && typeof payload.key === 'string' ? payload.key : '';
     acknowledgeKey(payload && payload.key);
     hideReminder();
+    // The update card names no space: its "Open download page" goes to the release page instead.
+    if (key.startsWith('update:')) { void openUpdatePage(); return; }
     if (typeof id === 'string' && spaces.accountFor(state, id)) focusSpace(id);
   });
   ipcMain.on('bop:reminder-hide', () => hideReminder());
@@ -3108,11 +3104,14 @@ function refreshTray() {
     alerts.filter((alert) => !alert.acknowledged).length,
     auto.registered, auto.wanted, auto.supported,
     spaces.enabledSpaces(state).map((space) => `${space.id}:${space.label}`).join(','),
+    updateInfo.url ? `update:${updateInfo.version}` : '',
   ].join('|');
   if (signature === traySignature) return;
   traySignature = signature;
   tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
-  tray.setToolTip(spaces.enabledSpaces(state).length ? `${trayTitle()} · ${spaces.enabledSpaces(state).length} spaces` : trayTitle());
+  // The tooltip carries the update notice too: hovering the tray icon must say a newer Bop is ready.
+  const tip = spaces.enabledSpaces(state).length ? `${trayTitle()} · ${spaces.enabledSpaces(state).length} spaces` : trayTitle();
+  tray.setToolTip(updateInfo.url ? `${tip} · Bop ${updateInfo.version} ready` : tip);
 }
 
 /** Every window and tooltip carries the app space's name when there is more than one, so two parallel
@@ -3143,13 +3142,41 @@ function applyGlobalHotkey() {
  * What is new on the release page.
  *
  * Packaged builds only (see [updates.updatePlan] for why a development build never checks), six hours
- * apart, and never a dialog in the user's face: the answer lands in Settings → Updates and in the
- * snapshot, and the download is the release page opened in the browser. No code is downloaded or
- * applied here — the builds are unsigned and the proposal that adds that starts with signing.
+ * apart. A newer release is announced in three places at once: Settings → Updates and the snapshot as
+ * before, plus the forced reminder card ([raiseUpdateCard]) and the tray tooltip — an update nobody
+ * notices is an update nobody installs. The download is the release page opened in the browser; no code
+ * is downloaded or applied here — the builds are unsigned and the proposal that adds that starts with
+ * signing.
  */
 let updateInfo = { mode: 'dev', version: '', url: '', notes: '', checkedAt: 0, error: '' };
 
 function updatePlanNow() { return updates.updatePlan({ packaged: app.isPackaged, portable: process.env.PORTABLE_EXECUTABLE_FILE != null }); }
+
+/** The release page, through the one validated hand-off every external link in Bop uses. */
+async function openUpdatePage() {
+  // Belt and braces: [updates.parseRelease] pinned this URL to https://github.com/ when the feed
+  // arrived, and the link still goes through the validated hand-off — so neither a later state change
+  // nor a bad feed can turn this into an arbitrary launch.
+  const target = updateInfo && updateInfo.url ? String(updateInfo.url) : '';
+  if (!/^https:\/\/github\.com\//i.test(target)) return { ok: false, error: 'No update page right now.' };
+  const opened = await openExternal(target);
+  return opened.ok ? { ok: true } : { ok: false, error: 'The page could not be opened.' };
+}
+
+/**
+ * The forced update notice ("tooltip đi cưỡng chế"): a newer release is never left sitting silently in
+ * Settings — this card puts it on screen and keeps it there ([popup.sticky]) until the user opens the
+ * download page or hides it. It is raised on every check that still finds a newer release, so hiding it
+ * postpones the notice, it does not retire it.
+ */
+function raiseUpdateCard(release) {
+  if (!release || !release.url) return;
+  showReminder({
+    spaceId: '', tag: `update:${release.version}`, kind: 'update',
+    title: `Bop ${release.version} is ready`,
+    body: `You have ${app.getVersion()}. Open the download page to get it — Bop never replaces its own binary.`,
+  });
+}
 
 async function checkForUpdates() {
   const plan = updatePlanNow();
@@ -3163,6 +3190,8 @@ async function checkForUpdates() {
       ? { mode: plan.mode, version: release.version, url: release.url, notes: release.notes, checkedAt: Date.now(), error: '' }
       : { ...updateInfo, mode: plan.mode, version: '', url: '', notes: '', checkedAt: Date.now(), error: '' };
     broadcast();
+    refreshTray();
+    if (release) raiseUpdateCard(release);
     return { ok: true, mode: plan.mode, update: release };
   } catch (failure) {
     updateInfo = { ...updateInfo, mode: plan.mode, checkedAt: Date.now(), error: failure.message };

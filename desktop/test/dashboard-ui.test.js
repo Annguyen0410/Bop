@@ -18,6 +18,7 @@ const renderer = path.join(__dirname, '..', 'src', 'renderer');
 const html = fs.readFileSync(path.join(renderer, 'index.html'), 'utf8');
 const script = fs.readFileSync(path.join(renderer, 'app.js'), 'utf8');
 const i18n = fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n.js'), 'utf8');
+const spaceGroups = fs.readFileSync(path.join(renderer, 'space-groups.js'), 'utf8');
 
 function space(id, extra) {
   return {
@@ -121,6 +122,7 @@ async function loadDashboard(state) {
   dom.window.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
   // index.html loads the catalog first; without it every t() would fall back to raw keys.
   dom.window.eval(i18n);
+  dom.window.eval(spaceGroups);
   dom.window.eval(script);
   await settle();
   return { dom, preferences, deleted, added, opened, checks, purged, hostAnswers, host: (request) => hostHandler(request), errors };
@@ -359,10 +361,35 @@ test('a sleeping space says so instead of reading like an account that was never
     enabled: [space('A', { loaded: true, open: true, monitoring: 'watching' }), space('B', { sleeping: true }), space('C'), space('D')],
   }));
   try {
+    // The four Facebook spaces fold into one automatic list ([bopSpaceGroups]); open it to read the cards.
+    click(dom, '[data-list-toggle="facebook"]');
+    await settle();
     const text = dom.window.document.getElementById('main').textContent;
     assert.match(text, /Asleep: its sign-in and cookies are kept/);
     // And the ordinary wording is untouched for the spaces that are simply not open.
     assert.match(text, /Open once to resume monitoring with saved session cookies\./);
+    assert.deepStrictEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('more than two spaces of one app fold into one list that unfolds on click', async () => {
+  const { dom, errors } = await loadDashboard(snapshot());
+  try {
+    const doc = dom.window.document;
+    // The default fixture holds three Facebook social spaces (A, C, D): one named list, no loose cards.
+    const title = doc.querySelector('[data-list-toggle="facebook"]');
+    assert.ok(title, 'the app list header is on the spaces page');
+    assert.match(title.textContent, /Facebook/);
+    assert.match(title.textContent, /3 spaces/);
+    assert.deepStrictEqual([...doc.querySelectorAll('[data-card]')].map((card) => card.dataset.card), ['B'],
+      'the folded list holds its three cards; only the lone tasks card stays loose');
+    click(dom, '[data-list-toggle="facebook"]');
+    await settle();
+    assert.deepStrictEqual([...doc.querySelectorAll('[data-card]')].map((card) => card.dataset.card), ['A', 'C', 'D', 'B'],
+      'unfolding shows every space of that app and nothing else');
+    assert.strictEqual(doc.querySelector('[data-list-toggle="facebook"]').getAttribute('aria-expanded'), 'true');
     assert.deepStrictEqual(errors, []);
   } finally {
     dom.window.close();

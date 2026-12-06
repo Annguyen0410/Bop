@@ -215,6 +215,8 @@ async function syncWithDesktop(host, port, token, notes) {
   if (!address || !Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !TOKEN_PATTERN.test(token) ||
       !Array.isArray(notes) || notes.length > MAX_MESSAGES) throw new TypeError('invalid notes pairing details');
   const socket = net.connect({ host: address, port });
+  // Errors are handled by the awaits below; this listener only stops a reset after they finish from crashing the process.
+  socket.on('error', () => {});
   socket.setTimeout(5000);
   try {
     await new Promise((resolve, reject) => {
@@ -265,6 +267,8 @@ function createServer({ token, getNotes, onNotes, onMirror, port = PORT, host, h
   const servers = listenOn.map(() => net.createServer((socket) => {
     if (!privateAddress(socket.remoteAddress) || !admission.admit(socket.remoteAddress)) { socket.destroy(); return; }
     socket.once('close', () => admission.release());
+    // A phone that drops the connection mid-sync (ECONNRESET) must not become an uncaught error in the main process.
+    socket.on('error', () => socket.destroy());
     socket.setTimeout(10_000, () => socket.destroy());
     let frame = '';
     socket.on('data', (chunk) => {

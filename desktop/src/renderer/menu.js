@@ -38,6 +38,9 @@ const REFRESH_MS = 2000;
 
 const list = document.getElementById('list');
 
+/** App lists ([bopSpaceGroups]) the user unfolded in this menu. Module state: the menu re-renders every few seconds. */
+const expandedLists = new Set();
+
 /** What this account is doing, in the words the user would use. */
 function stateOf(space) {
   if (space.openable === false) return 'needs an address';
@@ -84,16 +87,29 @@ function render(state) {
     : 'Nothing here yet';
 
   list.innerHTML = spaces.length
-    ? spaces.map((space) => {
-      const alert = lastAlertFor(state.alerts, space.id);
-      const appLabel = (state.apps || []).find((app) => app.id === space.appId);
-      const meta = [
-        appLabel ? appLabel.label : space.kind,
-        stateOf(space),
-        space.unread ? `${space.unread} unread` : null,
-        space.watch && space.watch.enabled ? 'watching' : null,
-      ].filter(Boolean).join(' · ');
-      return `
+    ? renderRows(spaces, state)
+    : '<div class="panel-empty">No spaces yet. Add one from the dashboard.</div>';
+}
+
+/**
+ * One row per space, except that an app with more than two spaces ([bopSpaceGroups]) shows as one
+ * named list row until the user unfolds it — the same rule as the dashboard and the phone.
+ */
+function renderRows(spaces, state) {
+  const labelOf = (appId) => {
+    const app = (state.apps || []).find((value) => value.id === appId);
+    return app ? app.label : appId;
+  };
+  const rowFor = (space) => {
+    const alert = lastAlertFor(state.alerts, space.id);
+    const appLabel = (state.apps || []).find((app) => app.id === space.appId);
+    const meta = [
+      appLabel ? appLabel.label : space.kind,
+      stateOf(space),
+      space.unread ? `${space.unread} unread` : null,
+      space.watch && space.watch.enabled ? 'watching' : null,
+    ].filter(Boolean).join(' · ');
+    return `
         <button class="space-row" data-open="${esc(space.id)}" title="Open ${esc(space.label)}">
           <span class="space-dot" style="background:${esc(space.accent)}"></span>
           <span class="space-meta">
@@ -104,13 +120,38 @@ function render(state) {
           ${space.pending ? `<span class="badge">${space.pending}</span>` : ''}
           <span class="chevron">›</span>
         </button>`;
-    }).join('')
-    : '<div class="panel-empty">No spaces yet. Add one from the dashboard.</div>';
+  };
+  const rows = [];
+  for (const entry of window.bopSpaceGroups.plan(spaces, labelOf)) {
+    if (entry.type === 'single') { rows.push(rowFor(entry.space)); continue; }
+    const open = expandedLists.has(entry.appId);
+    const unread = entry.members.reduce((total, space) => total + (space.unread || 0), 0);
+    const waiting = entry.members.reduce((total, space) => total + (space.pending || 0), 0);
+    rows.push(`
+        <button class="space-row" data-toggle="${esc(entry.appId)}" title="${open ? 'Fold' : 'Expand'} ${esc(entry.label)}">
+          <span class="space-dot" style="background:${esc(entry.members[0].accent)}"></span>
+          <span class="space-meta">
+            <span class="space-label">${esc(entry.label)}</span>
+            <span class="space-app">${entry.members.length} spaces${unread ? ` · ${unread} unread` : ''}${waiting ? ` · ${waiting} card${waiting === 1 ? '' : 's'} waiting` : ''}</span>
+          </span>
+          ${waiting ? `<span class="badge">${waiting}</span>` : ''}
+          <span class="chevron">${open ? '▾' : '▸'}</span>
+        </button>`);
+    if (open) for (const space of entry.members) rows.push(rowFor(space));
+  }
+  return rows.join('');
 }
 
 window.bop.onChanged(render);
 
 list.addEventListener('click', (event) => {
+  const toggle = event.target.closest('[data-toggle]');
+  if (toggle) {
+    const appId = toggle.dataset.toggle;
+    if (expandedLists.has(appId)) expandedLists.delete(appId); else expandedLists.add(appId);
+    window.bop.snapshot().then(render).catch(() => {});
+    return;
+  }
   const button = event.target.closest('[data-open]');
   if (button) window.bop.menu.openSpace(button.dataset.open);
 });

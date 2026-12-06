@@ -17,6 +17,7 @@ const renderer = path.join(__dirname, '..', 'src', 'renderer');
 const html = fs.readFileSync(path.join(renderer, 'index.html'), 'utf8');
 const script = fs.readFileSync(path.join(renderer, 'app.js'), 'utf8');
 const i18n = fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n.js'), 'utf8');
+const spaceGroups = fs.readFileSync(path.join(renderer, 'space-groups.js'), 'utf8');
 
 function snapshot(overrides) {
   return {
@@ -104,6 +105,7 @@ async function loadDashboard(state) {
   dom.window.bop = bridge;
   dom.window.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
   dom.window.eval(i18n);
+  dom.window.eval(spaceGroups);
   dom.window.eval(script);
   for (let tick = 0; tick < 8; tick += 1) await new Promise((resolve) => setImmediate(resolve));
   return { dom, calls, errors };

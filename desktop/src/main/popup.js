@@ -20,14 +20,25 @@ const POPUP_MS = 9000;
 /** Gap to the work-area edge. The taskbar is already excluded by the work area itself. */
 const MARGIN = 18;
 /**
- * Message alerts, watched-page changes and monitoring failures are reminders; blocked links and ordinary
- * load errors are not. A health card is rare by construction — it is raised once when an account stops
- * being watched — and it is the one failure the user cannot discover any other way, so it earns the card.
+ * Message alerts, watched-page changes, monitoring failures and a newer Bop release are reminders;
+ * blocked links and ordinary load errors are not. A health card is rare by construction — it is raised
+ * once when an account stops being watched — and it is the one failure the user cannot discover any other
+ * way, so it earns the card. The update card earns it because "a newer version exists" is otherwise only
+ * discoverable by opening Settings on the right day.
  */
-const KINDS = ['web', 'watch', 'health'];
+const KINDS = ['web', 'watch', 'health', 'update'];
 
 function popsUp(alert) {
   return !!alert && KINDS.includes(alert.kind);
+}
+
+/**
+ * The update card is the one reminder that never times out: it stays until the user opens the download
+ * page or hides it. The notice is deliberately forced — a nine-second card the user can miss is exactly
+ * the silent Settings row this replaced. Every other card keeps the ordinary [POPUP_MS] life.
+ */
+function sticky(alert) {
+  return !!alert && alert.kind === 'update';
 }
 
 function empty() {
@@ -95,4 +106,4 @@ function spot(workArea, size, bubble = null, margin = MARGIN) {
   return { x: Math.round(x), y: Math.round(y) };
 }
 
-module.exports = { POPUP_MS, MARGIN, KINDS, popsUp, empty, arrive, dismiss, expired, alertKey, card, spot };
+module.exports = { POPUP_MS, MARGIN, KINDS, popsUp, sticky, empty, arrive, dismiss, expired, alertKey, card, spot };

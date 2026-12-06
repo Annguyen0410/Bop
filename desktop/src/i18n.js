@@ -27,6 +27,7 @@ const VI = {
   'Spaces': 'Không gian',
   '{n} new': '{n} mới',
   '{n} spaces': '{n} không gian',
+  '{n} waiting': '{n} đang chờ',
 
   // --- time ---
   '{n}s ago': '{n} giây trước',

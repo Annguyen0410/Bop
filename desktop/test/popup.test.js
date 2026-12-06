@@ -13,10 +13,19 @@ function alert(kind, tag, body = 'hello') {
 test('only reminders the user asked for pop up', () => {
   assert.strictEqual(popup.popsUp(alert('web', 'web:t1')), true);
   assert.strictEqual(popup.popsUp(alert('watch', 'watch:C')), true);
+  // The forced update notice is a reminder too: "a newer version exists" must reach the screen itself.
+  assert.strictEqual(popup.popsUp(alert('update', 'update:2.5.1')), true);
   // A blocked link and a failed load are still listed in Alerts, but they must never interrupt work.
   assert.strictEqual(popup.popsUp(alert('blocked', 'blocked:1')), false);
   assert.strictEqual(popup.popsUp(alert('error', 'load:1')), false);
   assert.strictEqual(popup.popsUp(null), false);
+});
+
+test('the update notice is the one card that never times out', () => {
+  assert.strictEqual(popup.sticky(alert('update', 'update:2.5.1')), true);
+  // Every other card keeps the ordinary life; the update notice must stay until the user acts.
+  assert.strictEqual(popup.sticky(alert('web', 'web:t1')), false);
+  assert.strictEqual(popup.sticky(null), false);
 });
 
 test('a newer alert takes the card over and counts the ones it replaced', () => {

@@ -185,6 +185,46 @@ function renderPage() {
   return renderGuide();
 }
 
+/** App lists ([bopSpaceGroups]) the user unfolded on this page. Module state: the dashboard re-renders on every change. */
+const expandedLists = new Set();
+
+/**
+ * The kind sections' card grids, with one fold per app ([bopSpaceGroups], shared with the bubble menu
+ * and the phone): an app with more than two spaces shows as one named list row until the user unfolds
+ * it. A list sits where its first space sat; everything else keeps its place.
+ */
+function spaceBlocks(list) {
+  const labelOf = (appId) => {
+    const app = (state.apps || []).find((value) => value.id === appId);
+    return app ? app.label : appId;
+  };
+  const plan = window.bopSpaceGroups
+    ? window.bopSpaceGroups.plan(list, labelOf)
+    : list.map((space) => ({ type: 'single', appId: space.appId, space }));
+  const blocks = [];
+  const singles = [];
+  const flush = () => {
+    if (singles.length) blocks.push(`<div class="grid">${singles.splice(0).map(card).join('')}</div>`);
+  };
+  for (const entry of plan) {
+    if (entry.type === 'single') { singles.push(entry.space); continue; }
+    flush();
+    const open = expandedLists.has(entry.appId);
+    const waiting = entry.members.reduce((total, space) => total + (space.pending || 0), 0);
+    blocks.push(`
+      <div class="app-list">
+        <button class="app-list-title" data-list-toggle="${esc(entry.appId)}" aria-expanded="${open}">
+          <span class="chevron">${open ? '▾' : '▸'}</span>
+          <span class="app-list-name">${esc(entry.label)}</span>
+          <span class="app-list-count">${t('{n} spaces', { n: entry.members.length })}${waiting ? ` · ${t('{n} waiting', { n: waiting })}` : ''}</span>
+        </button>
+        ${open ? `<div class="grid">${entry.members.map(card).join('')}</div>` : ''}
+      </div>`);
+  }
+  flush();
+  return blocks.join('');
+}
+
 function renderSpaces() {
   const social = state.enabled.filter((space) => space.kind === 'social');
   const mail = state.enabled.filter((space) => space.kind === 'mail');
@@ -200,15 +240,22 @@ function renderSpaces() {
         <button class="pill" id="hero-add">${t('＋ Add')}</button>
       </div>
     </section>
-    ${social.length ? `<div class="section-title"><h2>${t('Social')}</h2><span>${social.length}</span></div><div class="grid">${social.map(card).join('')}</div>` : ''}
-    ${mail.length ? `<div class="section-title"><h2>${t('Mail')}</h2><span>${mail.length}</span></div><div class="grid">${mail.map(card).join('')}</div>` : ''}
-    ${ai.length ? `<div class="section-title"><h2>${t('AI accounts')}</h2><span>${ai.length}</span></div><div class="grid">${ai.map(card).join('')}</div>` : ''}
-    ${tasks.length ? `<div class="section-title"><h2>${t('Tasks &amp; earnings')}</h2><span>${tasks.length}</span></div><div class="grid">${tasks.map(card).join('')}</div>` : ''}
+    ${social.length ? `<div class="section-title"><h2>${t('Social')}</h2><span>${social.length}</span></div>${spaceBlocks(social)}` : ''}
+    ${mail.length ? `<div class="section-title"><h2>${t('Mail')}</h2><span>${mail.length}</span></div>${spaceBlocks(mail)}` : ''}
+    ${ai.length ? `<div class="section-title"><h2>${t('AI accounts')}</h2><span>${ai.length}</span></div>${spaceBlocks(ai)}` : ''}
+    ${tasks.length ? `<div class="section-title"><h2>${t('Tasks &amp; earnings')}</h2><span>${tasks.length}</span></div>${spaceBlocks(tasks)}` : ''}
     ${state.enabled.length ? '' : `<div class="empty" style="margin-top:22px">${t('No spaces yet. Add one — a message account, an AI account or a task panel.')}</div>`}
     <div class="note">
       ${t('<b>Desktop-only:</b> a watched space is re-read every {n} minutes (its own interval when set) and cards you when the page changes. This is the part the Android build cannot do, because a closed WebView gets no push. Watching compares the page title and body text (or your selector); readings and notification previews are not written to disk. Settings and opened-space ids are saved.', { n: state.enabled.find((s) => s.watch && s.watch.enabled)?.watch?.minutes || 10 })}
     </div>`;
   el('hero-add').addEventListener('click', () => openPicker());
+  for (const button of el('main').querySelectorAll('[data-list-toggle]')) {
+    button.addEventListener('click', () => {
+      const appId = button.dataset.listToggle;
+      if (expandedLists.has(appId)) expandedLists.delete(appId); else expandedLists.add(appId);
+      renderSpaces();
+    });
+  }
 }
 
 function renderNotes() {

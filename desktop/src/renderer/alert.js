@@ -20,7 +20,7 @@ const close = document.getElementById('close');
 
 let current = null;
 
-const WORD = { web: 'new message alert', watch: 'watched page changed' };
+const WORD = { web: 'new message alert', watch: 'watched page changed', update: 'new version ready' };
 
 function render(payload) {
   if (!payload) return;
@@ -33,7 +33,7 @@ function render(payload) {
   title.textContent = payload.title;
   text.textContent = payload.body;
   more.textContent = payload.also ? `+${payload.also} more` : '';
-  open.textContent = `Open ${payload.spaceLabel || ''}`.trim();
+  open.textContent = payload.kind === 'update' ? 'Open download page' : `Open ${payload.spaceLabel || ''}`.trim();
   document.title = `Bop · ${payload.title}`;
   // Two frames: the first ends after this text has been laid out, the second is the boundary the window is
   // shown on, so nothing is ever visible with an empty title or body. See [deliverReminder].
