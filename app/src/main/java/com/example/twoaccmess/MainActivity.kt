@@ -128,7 +128,7 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
     LaunchedEffect(nativeTools) { if (nativeTools) page = "Alerts" else if (page == "Alerts") page = "Spaces" }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
-    // Danh sách app tự động ([SpaceGroups]): app nào có hơn 2 space thì hiện dưới dạng một list gộp,
+    // Danh sách app tự động ([SpaceGroups]): app nào có từ 2 space trở lên thì hiện dưới dạng một list gộp,
     // bấm vào list để bung ra các space bên trong. Trạng thái mở/đóng chỉ là trạng thái hiển thị.
     var expandedLists by rememberSaveable { mutableStateOf(setOf<String>()) }
     var noteDraft by rememberSaveable { mutableStateOf("") }

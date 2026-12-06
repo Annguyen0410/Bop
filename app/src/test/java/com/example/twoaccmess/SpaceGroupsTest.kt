@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The automatic app list rule: one app with more than two spaces folds into a single named list in the
+ * The automatic app list rule: one app with two or more spaces folds into a single named list in the
  * spaces page and in the floating bubble's menu, and tapping the list expands its spaces again. The
  * grouping is derived from the app name alone and is never persisted.
  */
@@ -31,10 +31,10 @@ class SpaceGroupsTest {
         assertEquals(2, entries.filterIsInstance<SpaceGroups.Single>().size)
     }
 
-    @Test fun two_spaces_of_one_app_stay_two_ordinary_cards() {
+    @Test fun two_spaces_of_one_app_fold_into_a_list_of_two() {
         val entries = SpaceGroups.plan(listOf(space(AccountId.A, "messenger"), space(AccountId.B, "messenger")))
-        assertEquals(2, entries.size)
-        assertTrue("a list of two would hide as much as it tidied", entries.all { it is SpaceGroups.Single })
+        val group = entries.single() as SpaceGroups.Group
+        assertEquals(listOf(AccountId.A, AccountId.B), group.members.map { it.accountId })
     }
 
     @Test fun a_list_sits_where_its_first_space_sat_and_other_cards_keep_their_place() {

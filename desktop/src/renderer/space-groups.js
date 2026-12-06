@@ -1,13 +1,12 @@
 'use strict';
 
 /**
- * Automatic app lists: one app with more than two spaces folds into a single named list.
+ * Automatic app lists: one app with two or more spaces folds into a single named list.
  *
  * The rule is the phone's [SpaceGroups] (app/src/main/java/com/example/twoaccmess/SpaceGroups.kt) kept
- * in step here: Messenger with three or more spaces shows as one "Messenger" list in the dashboard and
- * in the bubble's space menu, and clicking the list unfolds its spaces again. Two spaces of one app stay
- * two ordinary rows — a list of two would hide as much as it tidied. Nothing is persisted: the moment an
- * app drops below GROUP_MIN spaces the list simply stops existing.
+ * in step here: Messenger with two or more spaces shows as one "Messenger" list in the dashboard and
+ * in the bubble's space menu, and clicking the list unfolds its spaces again. Nothing is persisted: the
+ * moment an app drops below GROUP_MIN spaces the list simply stops existing.
  *
  * A plain script, not a bare CommonJS module: the renderers load it with a `<script>` tag before their
  * own code (the way `i18n.js` is loaded) and it lands on `window.bopSpaceGroups`, while the unit tests
@@ -18,8 +17,8 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.bopSpaceGroups = api;
 })(typeof window !== 'undefined' ? window : null, function () {
-  /** "More than two spaces" is the fold rule — three of one app make a list, two do not. */
-  const GROUP_MIN = 3;
+  /** The fold rule: two or more spaces of one app make a list. */
+  const GROUP_MIN = 2;
 
   /**
    * Folds `spaces` into entries, keeping the original order wherever possible: a list sits where its

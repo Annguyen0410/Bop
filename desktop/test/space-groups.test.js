@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The automatic app list rule the dashboard and the bubble menu share: one app with more than two
+ * The automatic app list rule the dashboard and the bubble menu share: one app with two or more
  * spaces folds into one named list, and the list unfolds again on a click. Same rule as the phone's
  * [SpaceGroupsTest]; see `space-groups.js` for why the module is both a window global and a require.
  */
@@ -34,10 +34,11 @@ test('more than two spaces of one app fold into one list named after the app', (
   assert.strictEqual(entries.filter((entry) => entry.type === 'single').length, 2);
 });
 
-test('two spaces of one app stay two ordinary rows', () => {
+test('two spaces of one app fold into a list of two', () => {
   const entries = spaceGroups.plan([space('A', 'messenger'), space('B', 'messenger')]);
-  assert.strictEqual(entries.length, 2);
-  assert.ok(entries.every((entry) => entry.type === 'single'), 'a list of two would hide as much as it tidied');
+  assert.strictEqual(entries.length, 1);
+  assert.strictEqual(entries[0].type, 'group');
+  assert.deepStrictEqual(entries[0].members.map((member) => member.id), ['A', 'B']);
 });
 
 test('a list sits where its first space sat and other rows keep their place', () => {

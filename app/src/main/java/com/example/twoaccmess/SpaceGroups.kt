@@ -1,22 +1,21 @@
 package com.example.twoaccmess
 
 /**
- * Automatic app lists: when one app owns more than two spaces, they fold into a single named list.
+ * Automatic app lists: when one app owns two or more spaces, they fold into a single named list.
  *
  * The complaint this answers: past a handful of spaces the grid stops being scannable and the user
  * cannot drag cards around to tidy it. So the tidy-up is not manual at all — it is derived from the
- * one fact every space already carries, its app ([AccountBinding.appId]). Messenger with three spaces
+ * one fact every space already carries, its app ([AccountBinding.appId]). Messenger with two spaces
  * becomes one "Messenger" list; the list shows in the spaces page and in the floating bubble's menu,
- * and tapping it expands its spaces again. Two spaces of one app stay two ordinary cards: a list of
- * two would hide as much as it tidied.
+ * and tapping it expands its spaces again.
  *
  * Everything here is pure so both surfaces (Compose page, overlay menu) render the same grouping and
  * the rule can be unit-tested without a device. Nothing is persisted: the moment an app drops below
  * [GROUP_MIN] spaces the list simply stops existing.
  */
 object SpaceGroups {
-    /** "More than two spaces" is the fold rule — three of one app make a list, two do not. */
-    const val GROUP_MIN = 3
+    /** The fold rule: two or more spaces of one app make a list. */
+    const val GROUP_MIN = 2
 
     /** One entry of the tidy layout: a lone space, or one app's list. */
     sealed interface Entry {

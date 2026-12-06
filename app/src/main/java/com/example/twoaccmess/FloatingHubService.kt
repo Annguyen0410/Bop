@@ -219,7 +219,7 @@ class FloatingHubService : Service() {
         host.removeAllViews()
         host.addView(panelHeader(state), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // Danh sách app tự động ([SpaceGroups]): app nào có hơn 2 space thì hiện thành một dòng list,
+        // Danh sách app tự động ([SpaceGroups]): app nào có từ 2 space trở lên thì hiện thành một dòng list,
         // bấm vào dòng đó để bung ra các space bên trong.
         var used = 0
         SpaceGroups.plan(state.slots.map { state.account(it) }).forEach { entry ->

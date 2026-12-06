@@ -98,16 +98,20 @@ test('clicking the list unfolds every space of that app, and clicking again fold
   }
 });
 
-test('two spaces of one app stay two ordinary rows', async () => {
+test('two spaces of one app fold into a list row too', async () => {
   const { dom, opened, errors } = await loadMenu([
     space('A', 'messenger', 'Work'), space('B', 'messenger', 'Side'), space('C', 'facebook', 'Family'),
   ]);
   try {
     const doc = dom.window.document;
-    assert.strictEqual(doc.querySelector('[data-toggle]'), null, 'a list of two would hide as much as it tidied');
+    assert.deepStrictEqual([...doc.querySelectorAll('[data-toggle]')].map((row) => row.dataset.toggle), ['messenger'],
+      'the pair is one list, not two loose rows');
+    assert.deepStrictEqual([...doc.querySelectorAll('[data-open]')].map((row) => row.dataset.open), ['C']);
+    click(dom, '[data-toggle="messenger"]');
+    await settle();
     assert.deepStrictEqual([...doc.querySelectorAll('[data-open]')].map((row) => row.dataset.open), ['A', 'B', 'C']);
-    click(dom, '[data-open="A"]');
-    assert.deepStrictEqual(opened, ['A'], 'a plain row still opens its space');
+    click(dom, '[data-open="B"]');
+    assert.deepStrictEqual(opened, ['B'], 'a space inside the list still opens');
     assert.deepStrictEqual(errors, []);
   } finally {
     dom.window.close();
