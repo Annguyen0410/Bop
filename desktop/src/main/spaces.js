@@ -108,6 +108,12 @@ const APPS = [
   { id: 'vk', label: 'VK', kind: 'social', home: 'https://vk.com/im', hosts: ['vk.com', 'vk.me', 'vk.cc'], login: 'Sign in normally.' },
   { id: 'bluesky', label: 'Bluesky', kind: 'social', home: 'https://bsky.app/messages', hosts: ['bsky.app', 'bsky.social'], login: 'Sign in with your handle and app password.' },
   { id: 'wechat', label: 'WeChat', kind: 'social', home: 'https://web.wechat.com/', hosts: ['wechat.com', 'weixin.qq.com'], login: 'Scan the QR code with WeChat on your phone.' },
+  { id: 'slack', label: 'Slack', kind: 'social', home: 'https://app.slack.com/client', hosts: ['slack.com'], login: 'Sign in with your workspace address or Google account. Slack’s sign-in stays on slack.com.' },
+  { id: 'teams', label: 'Microsoft Teams', kind: 'social', home: 'https://teams.microsoft.com/v2/', hosts: ['teams.microsoft.com', 'teams.cloud.microsoft', 'microsoftonline.com', 'live.com', 'microsoft.com'], login: 'Sign in with your Microsoft work or personal account. Sign-in continues on Microsoft’s own login hosts, which is why they are allowed in this space.' },
+  { id: 'googlemessages', label: 'Google Messages', kind: 'social', home: 'https://messages.google.com/web/', hosts: ['messages.google.com', 'accounts.google.com'], login: 'Scan the QR code with Google Messages on your phone to pair this space.' },
+  { id: 'pinterest', label: 'Pinterest', kind: 'social', home: 'https://www.pinterest.com/', hosts: ['pinterest.com'], login: 'Sign in normally.' },
+  { id: 'tumblr', label: 'Tumblr', kind: 'social', home: 'https://www.tumblr.com/', hosts: ['tumblr.com'], login: 'Sign in normally.' },
+  { id: 'weibo', label: 'Weibo', kind: 'social', home: 'https://weibo.com/', hosts: ['weibo.com', 'weibo.cn'], login: 'Sign in with your Weibo account. Sign-in may continue on Weibo’s passport pages, which stay under weibo.com.' },
 
   // ---- mailboxes -------------------------------------------------------------------------------
   // A mailbox is a web page like every other space: its own cookies, its own login, its own tab

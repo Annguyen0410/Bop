@@ -657,7 +657,8 @@ private fun HubScreen(activity: MainActivity, state: HubState, selected: Account
         }
     }
     if (adding || appPicker != null) AppPicker(
-        title = if (adding) "A new little space" else "Choose an app", dismiss = { adding = false; appPicker = null },
+        title = if (adding) "A new little space" else "Choose an app",
+        current = appPicker?.let { state.account(it).app }, dismiss = { adding = false; appPicker = null },
         choose = { app ->
             if (adding) createSpace(app) else appPicker?.let { id ->
                 HubRepository.selectApp(id, app.id)
@@ -885,9 +886,14 @@ private object GuideContent {
         }
     }
 }
-@Composable private fun AppPicker(title: String, dismiss: () -> Unit, choose: (HubApp) -> Unit) {
+@Composable private fun AppPicker(title: String, current: HubApp?, dismiss: () -> Unit, choose: (HubApp) -> Unit) {
     var query by remember { mutableStateOf("") }
     val visible = HubApps.ALL.filter { it.label.contains(query, true) }
+    // A space already on its own site opens this section with its address, so changing the address is one edit.
+    val ownSite = current?.takeIf { HubApps.isCustom(it) }
+    var ownOpen by remember { mutableStateOf(ownSite != null) }
+    var ownText by remember { mutableStateOf(ownSite?.home ?: "https://") }
+    var ownRefused by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Find an app") }, shape = RoundedCornerShape(18.dp))
@@ -911,6 +917,31 @@ private object GuideContent {
                                 }
                             }
                         }
+                    }
+                }
+                if ("Any other site".contains(query, true)) {
+                    Text("Your own site", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { ownOpen = !ownOpen }.testTag("app-choice-custom")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).background(Color(HubApps.CUSTOM_ACCENT), CircleShape))
+                            Text("Any other site", Modifier.weight(1f).padding(start = 12.dp), fontWeight = FontWeight.SemiBold)
+                            Text(if (ownOpen) "−" else "+")
+                        }
+                    }
+                    if (ownOpen) {
+                        OutlinedTextField(ownText, { ownText = it; ownRefused = false }, singleLine = true,
+                            label = { Text("Address") }, placeholder = { Text("https://app.example.com/studies") },
+                            isError = ownRefused, modifier = Modifier.fillMaxWidth().testTag("custom-url"))
+                        Text(if (ownRefused) "Use a full https address (http is not accepted). Example: https://app.example.com/studies"
+                            else "Only this host opens inside the space. Links to other sites leave for the system browser.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (ownRefused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton({
+                            val app = HubApps.customApp(ownText)
+                            if (app == null) ownRefused = true else choose(app)
+                        }, Modifier.testTag("custom-save")) { Text("Save") }
                     }
                 }
             }

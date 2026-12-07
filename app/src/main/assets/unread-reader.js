@@ -57,6 +57,12 @@
     vk: { mode: 'title', evidence: null },
     bluesky: { mode: 'title', evidence: null },
     wechat: { mode: 'title', evidence: null },
+    slack: { mode: 'title', evidence: null },
+    teams: { mode: 'title', evidence: null },
+    googlemessages: { mode: 'title', evidence: null },
+    pinterest: { mode: 'title', evidence: null },
+    tumblr: { mode: 'title', evidence: null },
+    weibo: { mode: 'title', evidence: null },
     // AI assistants do not post message-style unread counts; their tab title is the honest signal this
     // build already reads natively. A descriptor still exists so the catalog and this table cannot drift.
     // Mailboxes report their waiting count in the tab title ("Inbox (3) - …"), which is exactly the

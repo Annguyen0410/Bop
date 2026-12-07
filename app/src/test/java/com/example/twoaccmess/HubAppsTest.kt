@@ -14,7 +14,7 @@ class HubAppsTest {
         assertEquals("https://www.facebook.com/messages/", HubApps.MESSENGER.home)
         assertEquals("https://www.facebook.com/", HubApps.FACEBOOK.home)
         assertTrue(HubApps.MESSENGER.note.contains("Facebook's messages page"))
-        assertEquals(28, HubApps.ALL.size)
+        assertEquals(34, HubApps.ALL.size)
         assertEquals(HubApps.ALL.size, HubApps.ALL.map { it.id }.distinct().size)
         assertTrue(HubApps.ALL.all { it.id == it.id.lowercase() && it.id.none { c -> c == ' ' } })
         assertEquals(HubApps.ALL.size, HubApps.ALL.map { it.label }.distinct().size)
@@ -36,10 +36,11 @@ class HubAppsTest {
         // with messages. The three AI assistants are web-only too: their providers ship no phone app
         // whose notifications this build can attribute to a space.
         // The six mailboxes are web-only as well: a mailbox raises cards from its own tab title only.
-        assertEquals(listOf(HubApps.FACEBOOK, HubApps.GMAIL, HubApps.OUTLOOK, HubApps.YAHOO_MAIL,
+        assertEquals(listOf(HubApps.FACEBOOK, HubApps.SLACK, HubApps.TEAMS, HubApps.GOOGLE_MESSAGES,
+            HubApps.PINTEREST, HubApps.TUMBLR, HubApps.WEIBO, HubApps.GMAIL, HubApps.OUTLOOK, HubApps.YAHOO_MAIL,
             HubApps.ICLOUD_MAIL, HubApps.PROTON_MAIL, HubApps.ZOHO_MAIL,
             HubApps.CHATGPT, HubApps.CLAUDE, HubApps.GEMINI), HubApps.webOnly())
-        assertEquals(HubApps.ALL.size - 10, HubApps.observingCount())
+        assertEquals(HubApps.ALL.size - 16, HubApps.observingCount())
         assertEquals(HubApps.observingCount(), HubApps.observingLabels().split(", ").size)
         assertTrue(HubApps.observingLabels().contains("WhatsApp"))
         assertTrue(HubApps.observingLabels().contains("Discord"))
@@ -113,7 +114,7 @@ class HubAppsTest {
         // before it is added here, not a guess.
         // Mailboxes are on this list for the same reason the messaging apps are: their phone build is a
         // different, older client, so the modern web app is the desktop one.
-        assertEquals(setOf("messenger", "instagram", "tiktok", "zalo", "whatsapp",
+        assertEquals(setOf("messenger", "instagram", "tiktok", "zalo", "whatsapp", "slack", "teams",
             "gmail", "outlook", "yahoomail", "icloudmail", "protonmail", "zohomail"),
             HubApps.ALL.filter { it.desktopSite }.map { it.id }.toSet())
         HubApps.ALL.filter { it.desktopSite }.forEach { app ->
@@ -203,5 +204,44 @@ class HubAppsTest {
         // Messenger's own policy must stay exactly what it was before the catalog existed.
         assertTrue(WebSessionPolicy.allowedNavigation(WebSessionPolicy.HOME))
         assertFalse(WebSessionPolicy.allowedNavigation("https://www.instagram.com/"))
+    }
+
+    @Test fun ownSiteAcceptsOnlyAnHttpsPageOnARealHost() {
+        assertEquals("https://app.example.com/studies", HubApps.normalizedCustomUrl(" https://app.example.com/studies "))
+        assertEquals("https://app.example.com:443/", HubApps.normalizedCustomUrl("https://app.example.com:443/"))
+        assertNull(HubApps.normalizedCustomUrl("http://app.example.com/"))
+        assertNull(HubApps.normalizedCustomUrl("app.example.com/studies"))
+        assertNull(HubApps.normalizedCustomUrl("https://user@app.example.com/"))
+        assertNull(HubApps.normalizedCustomUrl("https://app.example.com:8443/"))
+        assertNull(HubApps.normalizedCustomUrl("https://localhost/"))
+        assertNull(HubApps.normalizedCustomUrl("https://exa mple.com/"))
+        assertNull(HubApps.normalizedCustomUrl("javascript:alert(1)"))
+        assertNull(HubApps.normalizedCustomUrl(""))
+        assertNull(HubApps.normalizedCustomUrl(null))
+    }
+
+    @Test fun ownSiteSpaceKeepsItsAddressInTheIdAndAllowsOnlyItsHost() {
+        val app = HubApps.customApp("https://App.Example.com/studies")!!
+        assertEquals("custom:https://App.Example.com/studies", app.id)
+        assertEquals("https://App.Example.com/studies", app.home)
+        assertEquals(listOf("app.example.com"), app.hosts)
+        assertTrue(HubApps.isCustom(app))
+        assertFalse(HubApps.isCustom(HubApps.MESSENGER))
+        // The id alone is enough to restore the same space after a restart or a session hand-over.
+        assertEquals(app, HubApps.byId(app.id))
+        assertEquals(app, HubApps.orDefault(app.id))
+        assertNull(HubApps.byId("custom:http://app.example.com/"))
+        assertEquals(HubApps.DEFAULT, HubApps.orDefault("custom:http://app.example.com/"))
+        assertNull(HubApps.customApp("http://app.example.com/"))
+        assertTrue(WebSessionPolicy.allowedFor(app, app.home))
+        assertTrue(WebSessionPolicy.allowedFor(app, "https://files.app.example.com/x"))
+        assertFalse(WebSessionPolicy.allowedFor(app, "https://example.com/"))
+        assertFalse(WebSessionPolicy.allowedFor(app, "https://evil-app.example.com/"))
+        assertFalse(WebSessionPolicy.allowedFor(app, "http://app.example.com/"))
+    }
+
+    @Test fun ownSiteIsNotPartOfTheCatalogOrItsCounts() {
+        assertFalse(HubApps.ALL.any { HubApps.isCustom(it) })
+        assertEquals(34, HubApps.ALL.size)
     }
 }

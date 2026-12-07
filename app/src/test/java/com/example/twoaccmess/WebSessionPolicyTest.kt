@@ -118,7 +118,9 @@ class WebSessionPolicyTest {
         // leaves it. Instagram's phone web build has no direct inbox at all, so it is in this group too.
         // AI sign-in providers reject embedded WebViews, and changing the agent does not make them safe.
         // Keep AI on its responsive layout and expose the external-browser fallback instead.
-        assertEquals(setOf("messenger", "instagram", "tiktok", "zalo", "whatsapp",
+        //   app.slack.com/client     -> phone UA 302 workspace-signin  vs  desktop UA signin with redir=/app
+        //   teams.microsoft.com/v2/  -> phone UA unsupported-browser page  vs  desktop UA the Teams client
+        assertEquals(setOf("messenger", "instagram", "tiktok", "zalo", "whatsapp", "slack", "teams",
             "gmail", "outlook", "yahoomail", "icloudmail", "protonmail", "zohomail"),
             HubApps.ALL.filter { WebSessionPolicy.defaultDesktop(it) }.map { it.id }.toSet())
         listOf(HubApps.CHATGPT, HubApps.CLAUDE, HubApps.GEMINI).forEach {
@@ -131,7 +133,8 @@ class WebSessionPolicyTest {
         // The desktop agent really removes the phone markers, so the service cannot answer with the layout
         // that has no messages page.
         val mobile = "Mozilla/5.0 (Linux; Android 15; Device Build/AP3A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.91 Mobile Safari/537.36"
-        listOf(HubApps.MESSENGER, HubApps.INSTAGRAM, HubApps.TIKTOK, HubApps.ZALO, HubApps.WHATSAPP).forEach {
+        listOf(HubApps.MESSENGER, HubApps.INSTAGRAM, HubApps.TIKTOK, HubApps.ZALO, HubApps.WHATSAPP,
+            HubApps.SLACK, HubApps.TEAMS).forEach {
             assertTrue(it.id, WebSessionPolicy.defaultDesktop(it))
             assertFalse(it.id, WebSessionPolicy.desktopAgent(mobile).contains("Mobile"))
             assertFalse(it.id, WebSessionPolicy.desktopAgent(mobile).contains("; wv"))

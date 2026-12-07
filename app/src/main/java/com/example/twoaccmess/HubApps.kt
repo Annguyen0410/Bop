@@ -1,5 +1,8 @@
 package com.example.twoaccmess
 
+import java.net.URI
+import java.util.Locale
+
 /**
  * The apps the hub can host. Each entry is one HTTPS entry point plus the hosts its main-frame
  * navigation may use, so a slot can hold a session per app without inventing a native integration.
@@ -117,6 +120,26 @@ object HubApps {
         listOf("wechat.com", "weixin.qq.com"), 0xFF07C160.toInt(),
         "WeChat for Web links the session by scanning a QR code with WeChat on your phone. Cards need this app in exactly one slot.",
         listOf("com.tencent.mm"))
+    val SLACK = HubApp("slack", "Slack", "https://app.slack.com/client",
+        listOf("slack.com"), 0xFF4A154B.toInt(),
+        "Slack web app. Starts on the desktop site because the phone layout goes to a workspace sign-in page instead of your channels. Web only: this build reads no unread count from it, so it raises no cards.",
+        desktopSite = true,
+    )
+    val TEAMS = HubApp("teams", "Microsoft Teams", "https://teams.microsoft.com/v2/",
+        listOf("teams.microsoft.com", "teams.cloud.microsoft", "microsoftonline.com", "live.com", "microsoft.com"), 0xFF5B5FC7.toInt(),
+        "Microsoft Teams on the web. Starts on the desktop site because the phone layout shows an unsupported-browser page. Sign-in continues on Microsoft's own login pages. Web only: no unread count, so no cards.",
+        desktopSite = true,
+    )
+    val GOOGLE_MESSAGES = HubApp("googlemessages", "Google Messages", "https://messages.google.com/web/",
+        listOf("messages.google.com", "accounts.google.com"), 0xFF1A73E8.toInt(),
+        "Google Messages for Web, paired by scanning a QR code with your phone. Web only: no unread count, so no cards.")
+    val PINTEREST = HubApp("pinterest", "Pinterest", "https://www.pinterest.com/",
+        listOf("pinterest.com"), 0xFFE60023.toInt(), "Pinterest on the web. Web only: no unread count, so no cards.")
+    val TUMBLR = HubApp("tumblr", "Tumblr", "https://www.tumblr.com/",
+        listOf("tumblr.com"), 0xFF36465D.toInt(), "Tumblr on the web. Web only: no unread count, so no cards.")
+    val WEIBO = HubApp("weibo", "Weibo", "https://weibo.com/",
+        listOf("weibo.com", "weibo.cn"), 0xFFE6162D.toInt(),
+        "Weibo on the web. Sign-in may continue on Weibo's passport pages, which stay under weibo.com. Web only: no unread count, so no cards.")
 
     // ---- mailboxes ----------------------------------------------------------------------------
     // A mailbox is a web page like every other space: its own cookies, its own login, its own tab
@@ -172,11 +195,53 @@ object HubApps {
 
     val ALL = listOf(MESSENGER, FACEBOOK, INSTAGRAM, WHATSAPP, TIKTOK, TELEGRAM, ZALO, X, THREADS, REDDIT,
         DISCORD, SNAPCHAT, LINKEDIN, VIBER, SKYPE, GOOGLE_CHAT, VK, BLUESKY, WECHAT,
+        SLACK, TEAMS, GOOGLE_MESSAGES, PINTEREST, TUMBLR, WEIBO,
         GMAIL, OUTLOOK, YAHOO_MAIL, ICLOUD_MAIL, PROTON_MAIL, ZOHO_MAIL,
         CHATGPT, CLAUDE, GEMINI)
     val DEFAULT = MESSENGER
 
-    fun byId(id: String?): HubApp? = ALL.firstOrNull { it.id == id }
+    /**
+     * Prefix of the id an "Any other site" space carries: `custom:` followed by the https address the user typed.
+     * The address travels inside the id, so the slot's stored app, the web session intent and the preference
+     * copy all keep it without a second field. Desktop's custom space works the same way.
+     */
+    const val CUSTOM_PREFIX = "custom:"
+    const val CUSTOM_ACCENT = 0xFF7862BC.toInt()
+    private val CUSTOM_HOST = Regex("(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,63}|(?:\\d{1,3}\\.){3}\\d{1,3}")
+
+    /**
+     * The typed address when it is an https page on a real host with no credentials and no port other than 443;
+     * otherwise null. Plain http is refused, the same as desktop, so a space never loads unencrypted.
+     */
+    fun normalizedCustomUrl(input: String?): String? = try {
+        val text = input?.trim().orEmpty()
+        val uri = URI(text)
+        val host = uri.host?.lowercase(Locale.ROOT)
+        val ok = uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null &&
+            (uri.port == -1 || uri.port == 443) && host != null && CUSTOM_HOST.matches(host)
+        if (ok) text else null
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * A space on a site the user typed in. Its only host is the one typed, so it cannot wander to other sites
+     * the way a catalog app's sign-in hosts can. Null when the address is refused.
+     */
+    fun customApp(input: String?): HubApp? {
+        val url = normalizedCustomUrl(input) ?: return null
+        val host = URI(url).host.lowercase(Locale.ROOT)
+        return HubApp(
+            CUSTOM_PREFIX + url, host, url, listOf(host), CUSTOM_ACCENT,
+            "A page you typed in. Only its own host opens inside the space; links to other sites leave for the system browser.",
+        )
+    }
+
+    fun isCustom(app: HubApp): Boolean = app.id.startsWith(CUSTOM_PREFIX)
+
+    fun byId(id: String?): HubApp? =
+        if (id != null && id.startsWith(CUSTOM_PREFIX)) customApp(id.removePrefix(CUSTOM_PREFIX))
+        else ALL.firstOrNull { it.id == id }
 
     /** AI assistants, in the order the picker and the quick-add card show them. */
     fun ai(): List<HubApp> = ALL.filter { it.kind == KIND_AI }
