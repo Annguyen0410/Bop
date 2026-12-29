@@ -39,7 +39,13 @@ class VaultCryptoTest {
     fun tamperedCiphertextFailsInsteadOfReturningWrongPassword() {
         val sealed = crypto.seal("mat-khau")
         val parts = sealed.split(':')
-        val flipped = parts[0] + ':' + parts[1] + ':' + parts[2].dropLast(1) + "x"
+        // Change the first base64 character, which always changes real ciphertext bits. Replacing the
+        // last character was flaky: when only the unused padding bits of the final base64 character
+        // change, the decoded ciphertext is identical and GCM correctly accepts it.
+        val first = parts[2].first()
+        val replacement = if (first == 'A') 'B' else 'A'
+        val flipped = parts[0] + ':' + parts[1] + ':' + replacement + parts[2].drop(1)
+        assertTrue(flipped != sealed)
         val result = runCatching { crypto.open(flipped) }
         assertTrue(result.isFailure)
     }
