@@ -298,9 +298,14 @@ function pageAllowed(space, url) {
  * would have used to fix it. So there is exactly one place that decides whether a space has a page to
  * show, and the app refuses the rest out loud instead of drawing a blank.
  */
-function openTarget(space) {
+function openTarget(space, options = {}) {
   if (!space) return { url: '', error: 'That space does not exist any more.' };
-  const url = homeFor(space);
+  // Reopening, waking or restoring a space goes back to the page it was last showing, not its home
+  // page: closing a pane or switching sections must not throw away where the user was. The saved
+  // address is only used while it is still allowed for this space; anything else falls back to home.
+  const resumed = options.resume === true && typeof space.lastUrl === 'string' && space.lastUrl
+    ? space.lastUrl : '';
+  const url = resumed && pageAllowed(space, resumed) ? resumed : homeFor(space);
   if (!url) {
     return {
       url: '',
@@ -558,7 +563,7 @@ function defaultState() {
   return {
     version: STATE_VERSION,
     spaces: DEFAULT_SLOTS.map((id) => ({
-              id, label: `Account ${id}`, appId: DEFAULT_APP_ID, kind: DEFAULT_KIND, url: '', extraHosts: [], vip: false, phoneLayout: defaultPhoneLayout(appOrDefault(DEFAULT_APP_ID), DEFAULT_KIND), watch: watchDefaults(),
+              id, label: `Account ${id}`, appId: DEFAULT_APP_ID, kind: DEFAULT_KIND, url: '', lastUrl: '', extraHosts: [], vip: false, phoneLayout: defaultPhoneLayout(appOrDefault(DEFAULT_APP_ID), DEFAULT_KIND), watch: watchDefaults(),
     })),
     slots: [...DEFAULT_SLOTS],
     loadedSlots: [], // Only pages the user opened are restored; new spaces do not silently sign in.
@@ -631,6 +636,7 @@ function enableSlot(state, id, options = {}) {
     appId: app.id,
     kind,
     url: typeof options.url === 'string' ? options.url : '',
+    lastUrl: '',
     vip: false,
     phoneLayout: options.phoneLayout == null ? defaultPhoneLayout(app, kind) : options.phoneLayout !== false,
     extraHosts: normalizeExtraHosts(options.extraHosts),
@@ -688,7 +694,8 @@ function selectApp(state, id, appId, options = {}) {
       const kind = KINDS.includes(options.kind) ? options.kind : app.kind;
       // A change of kind moves the space between the hub's groups, so its layout follows the new
       // group's default. Picking another app inside the same group leaves the user's layout alone.
-      return { ...space, appId, kind, phoneLayout: kind === space.kind ? space.phoneLayout : defaultPhoneLayout(app, kind) };
+      // A different app is a different site, so the saved last page belongs to the old one and goes.
+      return { ...space, appId, kind, lastUrl: appId === space.appId ? (space.lastUrl || '') : '', phoneLayout: kind === space.kind ? space.phoneLayout : defaultPhoneLayout(app, kind) };
     }),
   };
 }
@@ -711,7 +718,43 @@ function setVip(state, id, vip) {
 
 function setUrl(state, id, url) {
   const value = String(url == null ? '' : url).trim().slice(0, 500);
-  return { ...state, spaces: state.spaces.map((space) => (space.id === id ? { ...space, url: value } : space)) };
+  return { ...state, spaces: state.spaces.map((space) => {
+    if (space.id !== id) return space;
+    // A changed custom address is a new starting page; the old page is not part of it any more.
+    return { ...space, url: value, lastUrl: space.url === value ? (space.lastUrl || '') : '' };
+  }) };
+}
+
+/**
+ * The page a space was last showing, kept so reopening or waking it returns there instead of to its
+ * home page. Only an address this space is still allowed to load is stored, and only as a plain
+ * string: a hand-edited or stale entry is dropped on read (see [normalizeLastUrl]).
+ */
+function normalizeLastUrl(value, space) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().slice(0, 1000);
+  if (!trimmed) return '';
+  try {
+    if (!space || !pageAllowed(space, trimmed)) return '';
+  } catch (_) {
+    return '';
+  }
+  return trimmed;
+}
+
+function setLastUrl(state, id, url) {
+  const space = accountFor(state, id);
+  if (!space) return state;
+  const raw = typeof url === 'string' ? url.trim() : '';
+  if (!raw) {
+    if (!space.lastUrl) return state;
+    return { ...state, spaces: state.spaces.map((entry) => (entry.id === id ? { ...entry, lastUrl: '' } : entry)) };
+  }
+  // A navigation outside the allow-list is refused elsewhere; it also must not replace the page that
+  // is already remembered. An invalid value is ignored, while an explicit empty string clears it.
+  const value = normalizeLastUrl(raw, space);
+  if (!value || space.lastUrl === value) return state;
+  return { ...state, spaces: state.spaces.map((entry) => (entry.id === id ? { ...entry, lastUrl: value } : entry)) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -886,6 +929,7 @@ function normalize(raw) {
       appId: app.id,
       kind,
       url: typeof (entry && entry.url) === 'string' ? String(entry.url).trim().slice(0, 500) : '',
+      lastUrl: normalizeLastUrl(entry && entry.lastUrl, { appId: app.id, kind, url: typeof (entry && entry.url) === 'string' ? String(entry.url).trim().slice(0, 500) : '', extraHosts: normalizeExtraHosts(entry && entry.extraHosts) }),
       // The VIP flag survives a restart. It only paints the badge, so a hand-edited value is read as
       // plain true/false rather than rejecting the whole space.
       vip: entry.vip === true,
@@ -897,7 +941,7 @@ function normalize(raw) {
   for (const id of DEFAULT_SLOTS) {
     if (!seen.has(id)) {
       seen.add(id);
-      spaces.push({ id, label: `Account ${id}`, appId: DEFAULT_APP_ID, kind: DEFAULT_KIND, url: '', extraHosts: [], vip: false,
+      spaces.push({ id, label: `Account ${id}`, appId: DEFAULT_APP_ID, kind: DEFAULT_KIND, url: '', lastUrl: '', extraHosts: [], vip: false,
         phoneLayout: defaultPhoneLayout(appOrDefault(DEFAULT_APP_ID), DEFAULT_KIND), watch: watchDefaults() });
     }
   }
@@ -1029,6 +1073,8 @@ module.exports = {
   rename,
   selectApp,
   setUrl,
+  normalizeLastUrl,
+  setLastUrl,
   setVip,
   setPhoneLayout,
   setWatch,

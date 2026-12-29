@@ -1000,7 +1000,7 @@ function renderLive() {
     || { index, type: null, url: '', label: '', muted: true, started: false, status: 'idle', error: null });
   el('main').innerHTML = `
     <section class="hero">
-      <div class="eyebrow">${t('MULTI-LIVE · BOP 2.6.2')}</div>
+      <div class="eyebrow">${t('MULTI-LIVE · BOP 2.6.3')}</div>
       <h1>${t('Four lives at once.')}</h1>
       <div class="hero-row">
         <span class="count">${t('TikTok · YouTube · Facebook · any page · HLS/DASH. Each tile plays the official page itself — no stream is ever extracted.')}</span>
@@ -1056,7 +1056,7 @@ function renderVault() {
   const entries = vaultEntries || [];
   el('main').innerHTML = `
     <section class="hero">
-      <div class="eyebrow">${t('THE VAULT · BOP 2.6.2')}</div>
+      <div class="eyebrow">${t('THE VAULT · BOP 2.6.3')}</div>
       <h1>${t('Your email passwords, sealed.')}</h1>
       <div class="hero-row">
         <span class="count">${t('Sealed with this PC’s own key store before the disk ever sees them. Nothing is sent anywhere.')}</span>

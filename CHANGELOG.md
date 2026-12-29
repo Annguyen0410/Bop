@@ -3,6 +3,17 @@
 All notable changes to Bop are documented here. Releases are published on
 [GitHub](https://github.com/Annguyen0410/Bop/releases).
 
+## [2.6.3] — 2026-12-28
+
+Desktop last-page fix.
+
+- Spaces now remember the page they were last showing, including in-page route changes, and return
+  there when reopened, woken from sleep, reopened after the live-page budget released them, or
+  restored after relaunch, instead of resetting to their home page every time you leave them.
+- The remembered address is only used while it is allowed for that space's hosts; switching to
+  another app, changing a custom space's address, or clearing the space drops it.
+- Android APKs rebuilt as 2.6.3 (`versionCode` 18) with no functional changes beyond the version bump.
+
 ## [2.6.2] — 2026-12-28
 
 Desktop UserTesting layout fix.

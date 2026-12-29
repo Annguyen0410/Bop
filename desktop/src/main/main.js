@@ -1326,6 +1326,7 @@ function spaceView(id) {
         : BROWSER_REFUSED_NOTE
       : null;
     rememberThread(id, contents.getURL());
+    rememberLastUrl(id, contents.getURL());
     monitor.ready(contents.getURL());
     readTitle(id, contents.getTitle()); // Baseline AFTER document load; never alert on historical unread.
     // A load that landed on a working page is also the recovery signal for a space that had stopped.
@@ -1333,9 +1334,14 @@ function spaceView(id) {
     scheduleCacheBudgetCheck();
     broadcast();
   });
+  contents.on('did-navigate', (_event, url) => {
+    if (!spaces.pageAllowed(spaces.accountFor(state, id), url)) return;
+    rememberLastUrl(id, url);
+  });
   contents.on('did-navigate-in-page', (_event, url, mainFrame) => {
     if (!mainFrame || !spaces.pageAllowed(spaces.accountFor(state, id), url)) return;
     rememberThread(id, url);
+    rememberLastUrl(id, url);
     const monitor = monitorFor(id);
     monitor.ready(url);
     // Moving inside the app re-renders its badge against the account's current state, so the reading that
@@ -1535,8 +1541,8 @@ function createShellWindow() {
  * page is served from disk and has no address to compare — the page already in the view is the page
  * being asked about. A blank view has no URL, so the "no empty pane" rule below still holds.
  */
-function openTargetFor(space) {
-  const target = spaces.openTarget(space);
+function openTargetFor(space, options = {}) {
+  const target = spaces.openTarget(space, options);
   if (!target.error || !SMOKE) return target;
   const view = spaceViews.get(space.id);
   const url = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
@@ -1576,6 +1582,7 @@ function restSpace(id) {
   restRunStart.delete(id);
   if (!url) return; // never loaded: nothing to rest yet
   restUrls.set(id, url);
+  state = spaces.setLastUrl(state, id, url);
   clearTimeout(retryTimers.get(id));
   retryTimers.delete(id);
   spaceViews.delete(id);
@@ -1590,8 +1597,9 @@ function restSpace(id) {
 
 function resumeSpace(id) {
   restUntil.delete(id);
-  const url = restUrls.get(id);
-  if (!url || openSpaceId === id || !spaces.accountFor(state, id)) return;
+  const space = spaces.accountFor(state, id);
+  const url = restUrls.get(id) || (space && space.lastUrl);
+  if (!url || openSpaceId === id || !space) return;
   const view = spaceView(id);
   if (!view) return;
   // Keep the baseline when there is one: the page reports its count again, and a rise since the rest counts.
@@ -1771,7 +1779,9 @@ function restoreRememberedSpaces() {
 function loadSpaceInBackground(id, source = 'open') {
   const space = spaces.accountFor(state, id);
   if (!space) return null;
-  const target = openTargetFor(space);
+  // Reopening, restoring or waking a space goes back to the page it was last showing; the watcher
+  // still reads the space's own address, because that is the page it was asked to watch.
+  const target = openTargetFor(space, { resume: source !== 'watch' });
   if (target.error) return null;
   const view = spaceView(id);
   if (!view) return null;
@@ -1806,7 +1816,7 @@ function openSpace(id, threadUrl) {
   // space that is already asleep has to reach the conversation the same way when it wakes.
   if (threadUrl) pendingThreads.set(id, threadUrl);
   cacheLastUsed.set(id, Date.now());
-  const target = openTargetFor(space);
+  const target = openTargetFor(space, { resume: true });
   if (target.error) {
     // Close whatever pane is open: the user asked for this space, and leaving the previous one on screen
     // under the dialog would read as "it opened the wrong account". A refusal shows the hub instead.
@@ -2200,6 +2210,25 @@ function rememberThread(id, url) {
   if (threads.isThreadUrl(url)) threadUrls.set(id, url);
 }
 
+let lastUrlSaveTimer = null;
+/**
+ * Remembers the page a space is on so reopening it later does not throw the user back to its home
+ * page. The write is coalesced: a single-page app fires navigation events in bursts, and the settings
+ * file is encrypted, so one save a second is plenty. The state itself changes immediately, which is
+ * what quit and sleep paths save.
+ */
+function rememberLastUrl(id, url) {
+  const next = spaces.setLastUrl(state, id, url);
+  if (next === state) return;
+  state = next;
+  if (!lastUrlSaveTimer) {
+    lastUrlSaveTimer = setTimeout(() => {
+      lastUrlSaveTimer = null;
+      saveSettings();
+    }, 1000);
+  }
+}
+
 /** Opens the space and, when Bop saw a conversation open in it, goes to that conversation. Messenger does not
  * report which thread a new message is in, so this is the last conversation the user had open in the space. */
 function openConversation(id) {
@@ -2269,7 +2298,7 @@ async function readSpace(space) {
   // have to be the missing address: "Page is not loaded yet" for a space that has none sent the user
   // looking at a page instead of at the field that is empty.
   const existing = spaceViews.get(space.id);
-  const view = loadSpaceInBackground(space.id) || existing;
+  const view = loadSpaceInBackground(space.id, 'watch') || existing;
   if (!view) return { error: openTargetFor(space).error || 'This space could not be loaded.' };
   if (view.webContents.isLoadingMainFrame()) {
     const ready = await new Promise((resolve) => {
@@ -2982,6 +3011,7 @@ function registerIpc() {
 
   ipcMain.handle('bop:clear-space', async (_event, id) => {
     stopSpace(id, true);
+    state = spaces.setLastUrl(state, id, '');
     state = spaces.setWatch(state, id, { enabled: false });
     alerts = alerts.filter(alert => alert.spaceId !== id);
     const target = session.fromPartition(`${PARTITION_PREFIX}${id.toLowerCase()}`);

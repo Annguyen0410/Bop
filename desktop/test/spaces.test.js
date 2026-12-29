@@ -398,6 +398,37 @@ test('a messaging space asks for the desktop site, a task panel for the layout t
   assert.strictEqual(spaces.accountFor(hidden, 'C').phoneLayout, true);
 });
 
+test('a space remembers the page it was last showing and returns there when reopened', () => {
+  let state = spaces.defaultState();
+  state = spaces.enableSlot(state, 'C', { appId: 'usertesting', kind: 'tasks' });
+  const space = spaces.accountFor(state, 'C');
+  assert.strictEqual(spaces.openTarget(space).url, 'https://www.usertesting.com/', 'the first open still starts at home');
+  state = spaces.setLastUrl(state, 'C', 'https://app.usertesting.com/dashboard');
+  assert.strictEqual(spaces.accountFor(state, 'C').lastUrl, 'https://app.usertesting.com/dashboard');
+  assert.strictEqual(spaces.openTarget(spaces.accountFor(state, 'C'), { resume: true }).url,
+    'https://app.usertesting.com/dashboard', 'reopening returns to the last page');
+  assert.strictEqual(spaces.openTarget(spaces.accountFor(state, 'C')).url, 'https://www.usertesting.com/',
+    'without resume the home page is unchanged');
+  assert.strictEqual(spaces.setLastUrl(state, 'C', 'https://evil.test/steal'), state,
+    'a page outside the space hosts is never remembered');
+
+  const restored = spaces.normalize(JSON.parse(JSON.stringify(state)));
+  assert.strictEqual(spaces.accountFor(restored, 'C').lastUrl, 'https://app.usertesting.com/dashboard');
+  assert.strictEqual(spaces.accountFor(spaces.normalize({ ...state, spaces: [{ ...space, lastUrl: 'https://evil.test/' }] }), 'C').lastUrl, '',
+    'a stored last page outside the allow-list is dropped');
+  assert.strictEqual(spaces.accountFor(spaces.selectApp(state, 'C', 'prolific'), 'C').lastUrl, '',
+    'switching to another site drops the old page');
+  assert.strictEqual(spaces.accountFor(spaces.selectApp(state, 'C', 'usertesting'), 'C').lastUrl,
+    'https://app.usertesting.com/dashboard', 'picking the same app keeps the page');
+  const changedUrl = spaces.setUrl(spaces.setUrl(spaces.setUrl(state, 'C', 'https://panel.example.com/old'), 'C', 'https://panel.example.com/new'), 'C', 'https://panel.example.com/new');
+  assert.strictEqual(spaces.accountFor(changedUrl, 'C').lastUrl, '', 'a changed custom address starts fresh');
+  assert.strictEqual(spaces.accountFor(spaces.setLastUrl(state, 'C', ''), 'C').lastUrl, '',
+    'clearing a space forgets the old page');
+  state = spaces.setLastUrl(state, 'C', 'https://www.usertesting.com/some-page');
+  assert.strictEqual(spaces.openTarget(spaces.accountFor(spaces.selectApp(state, 'C', 'custom'), 'C'), { resume: true }).url, '',
+    'a custom space with no address still refuses to open');
+});
+
 test('only explicitly opened enabled spaces are restored after relaunch', () => {
   let state = spaces.defaultState();
   assert.deepStrictEqual(state.loadedSlots, []);
