@@ -95,8 +95,10 @@ fun LiveTile(
         if (source == null) {
             EmptyTileContent(slot.index, actions)
         } else {
-            when (source.type) {
-                SourceType.TIKTOK_WEB -> WebContent(
+            // Mọi nguồn web (TikTok/YouTube/Facebook/trang khác) đều phát trong WebView;
+            // chỉ HLS/DASH mới dùng ExoPlayer native.
+            if (source.type.isWeb) {
+                WebContent(
                     slotIndex = slot.index,
                     source = source,
                     webState = webState,
@@ -104,8 +106,8 @@ fun LiveTile(
                     reloadToken = reloadToken,
                     actions = actions,
                 )
-
-                else -> NativeContent(
+            } else {
+                NativeContent(
                     slot = slot,
                     playerProvider = playerProvider,
                     actions = actions,
@@ -144,8 +146,8 @@ fun LiveTile(
 fun ExpandedTileInfo(
     slot: SlotUiState,
     webState: WebSlotState?,
-    onToggleCommentLayout: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onToggleCommentLayout: () -> Unit = {},
 ) {
     val source = slot.source ?: return
     val (statusText, statusColor) = statusFor(slot, source, webState)
@@ -332,6 +334,7 @@ private fun WebContent(
         } else {
             LiveWebViewTile(
                 slotIndex = slotIndex,
+                sourceType = source.type,
                 url = source.url,
                 manager = webViewManager,
                 reloadToken = reloadToken,
@@ -402,7 +405,7 @@ private fun WebContent(
                     Text(
                         text = when (state.status) {
                             WebPageStatus.CRASHED -> "WebView đã dừng"
-                            WebPageStatus.LOGIN_REQUIRED -> "TikTok yêu cầu đăng nhập"
+                            WebPageStatus.LOGIN_REQUIRED -> "${source.type.shortLabel} yêu cầu đăng nhập"
                             else -> "Không tải được trang"
                         },
                         color = Color.White,
@@ -413,7 +416,7 @@ private fun WebContent(
                     val overlayMessage = state.errorMessage ?: if (
                         state.status == WebPageStatus.LOGIN_REQUIRED
                     ) {
-                        "Bấm Đăng nhập để mở màn hình chung. Trang TikTok bên dưới đã được ẩn."
+                        "Bấm Đăng nhập để mở màn hình chung. Trang ${source.type.shortLabel} bên dưới đã được ẩn."
                     } else {
                         null
                     }
@@ -549,7 +552,7 @@ private fun BottomOverlay(
             Spacer(Modifier.width(5.dp))
         }
 
-        if (source.type == SourceType.TIKTOK_WEB && webMuteSupported) {
+        if (source.type.isWeb && webMuteSupported) {
             val muted = webState?.muted == true
             GlyphButton(
                 icon = if (muted) ControlIcon.SOUND_MUTED else ControlIcon.SOUND_ON,
@@ -565,7 +568,7 @@ private fun BottomOverlay(
             Spacer(Modifier.width(5.dp))
         }
 
-        if (source.type == SourceType.TIKTOK_WEB && expanded) {
+        if (source.type.isWeb && expanded) {
             GlyphButton(
                 icon = ControlIcon.BACK,
                 contentDescription = "Quay lại trang trước trong ô ${slot.index + 1}",
@@ -639,22 +642,24 @@ private fun statusFor(
     source: StreamSource,
     webState: WebSlotState?,
 ): Pair<String, Color> {
-    if (source.type == SourceType.TIKTOK_WEB) {
+    if (source.type.isWeb) {
         val state = webState ?: WebSlotState()
+        val adapter = PlatformAdapter.of(source.type)
+        val label = source.type.shortLabel
         return when (state.status) {
             WebPageStatus.IDLE -> "Chưa tải trang" to LiveQuadMuted
             WebPageStatus.LOADING -> "Đang tải trang ${state.progress}%" to LiveQuadWarning
-            WebPageStatus.LOADED_LIVE_PAGE -> if (PlatformAdapter.of(source.type).isShareLink(source.url)) {
+            WebPageStatus.LOADED_LIVE_PAGE -> if (adapter.isShareLink(source.url)) {
                 "Đã mở link chia sẻ · kiểm tra đúng phòng LIVE" to LiveQuadWarning
             } else {
                 "Trang LIVE đã tải · không xác định được trạng thái phát" to LiveQuadCyan
             }
             WebPageStatus.LOADED_OTHER_PAGE -> if (state.showingLogin) {
-                "Đang ở trang đăng nhập TikTok" to LiveQuadWarning
+                "Đang ở trang đăng nhập $label" to LiveQuadWarning
             } else {
                 "Đã tải trang (không phải LIVE)" to LiveQuadMuted
             }
-            WebPageStatus.LOGIN_REQUIRED -> "Cần đăng nhập TikTok" to LiveQuadWarning
+            WebPageStatus.LOGIN_REQUIRED -> "Cần đăng nhập $label" to LiveQuadWarning
             WebPageStatus.ERROR -> "Lỗi tải trang" to LiveQuadDanger
             WebPageStatus.CRASHED -> "WebView đã dừng" to LiveQuadDanger
         }

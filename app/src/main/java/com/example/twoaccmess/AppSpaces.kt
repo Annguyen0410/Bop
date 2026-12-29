@@ -57,6 +57,23 @@ object AppSpaces {
     }
 
     /**
+     * A unique id for a new app space. The suffix has to survive the [ID_MAX] cut: appending `-2`
+     * to a 24-character slug and then truncating to 24 would yield the same slug forever.
+     */
+    fun uniqueId(name: String, taken: Set<String>): String {
+        val base = slugFor(name)
+        if (base !in taken) return base
+        var suffix = 2
+        while (true) {
+            val tail = "-$suffix"
+            val head = base.take((ID_MAX - tail.length).coerceAtLeast(1)).trimEnd('-')
+            val candidate = (head.ifEmpty { base.take(1) } + tail).take(ID_MAX)
+            if (candidate !in taken) return candidate
+            suffix += 1
+        }
+    }
+
+    /**
      * The prefix every storage name of this app space carries. Main is empty on purpose: its names are
      * the ones this app has always written, and a rename of those is how an upgrade would log people
      * out. A suffix like `work_messenger_a` is a legal WebView storage suffix (`[a-z0-9_]`).
@@ -149,13 +166,8 @@ object AppSpaces {
         val clean = cleanName(name) ?: return null
         val spaces = list(context)
         if (spaces.any { it.name.lowercase(Locale.ROOT) == clean.lowercase(Locale.ROOT) }) return null
-        val taken = spaces.map { it.id }.toMutableSet()
-        var id = slugFor(clean)
-        var suffix = 2
-        while (taken.contains(id)) {
-            id = "${slugFor(clean)}-$suffix".take(ID_MAX)
-            suffix++
-        }
+        val taken = spaces.map { it.id }.toSet()
+        val id = uniqueId(clean, taken)
         val fresh = AppSpace(id, clean, now)
         writeRegistry(context, spaces + fresh)
         dir(context, id).mkdirs()
@@ -182,10 +194,14 @@ object AppSpaces {
         if (id == MAIN || id == activeId(context)) return false
         val spaces = list(context)
         if (spaces.none { it.id == id }) return false
-        writeRegistry(context, spaces.filterNot { it.id == id })
-        File(context.filesDir, "$DIR/$id").deleteRecursively()
-        File(context.noBackupFilesDir, "$DIR/$id").deleteRecursively()
+        // Remove the files before dropping the registry entry, so a failed delete cannot leave an
+        // orphaned profile that no longer shows up in the switcher.
+        val data = File(context.filesDir, "$DIR/$id")
+        val noBackup = File(context.noBackupFilesDir, "$DIR/$id")
+        if (data.exists() && !data.deleteRecursively()) return false
+        if (noBackup.exists() && !noBackup.deleteRecursively()) return false
         sweepWebViewData(context, id)
+        writeRegistry(context, spaces.filterNot { it.id == id })
         return true
     }
 

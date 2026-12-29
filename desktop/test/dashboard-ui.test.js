@@ -374,7 +374,7 @@ test('a sleeping space says so instead of reading like an account that was never
   }
 });
 
-test('more than two spaces of one app fold into one list that unfolds on click', async () => {
+test('two or more spaces of one app fold into one list that unfolds on click', async () => {
   const { dom, errors } = await loadDashboard(snapshot());
   try {
     const doc = dom.window.document;

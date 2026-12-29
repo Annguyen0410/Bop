@@ -1,5 +1,6 @@
 package com.example.twoaccmess.live.webview
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Message
@@ -286,9 +287,11 @@ class PlatformWebViewManager(
         return created
     }
 
-    fun loadIfNeeded(index: Int, url: String) {
+    fun loadIfNeeded(index: Int, url: String, type: SourceType? = null) {
         requestedUrls[index] = url
-        slotTypes[index] = PlatformAdapter.detect(url).type
+        // Ưu tiên loại nguồn người dùng đã chọn (ví dụ trang web bất kỳ có URL YouTube)
+        // thay vì suy lại từ URL; chỉ detect khi không có loại nguồn.
+        slotTypes[index] = type ?: PlatformAdapter.detect(url).type
         // Đang ở trang đăng nhập: không kéo WebView về link LIVE khi recomposition.
         if (index in loginMode) return
         if (webViews[index]?.url == url) {
@@ -317,9 +320,18 @@ class PlatformWebViewManager(
         slotTypes[index]?.let { PlatformAdapter.of(it) }
             ?: PlatformAdapter.detect(loadedUrls[index] ?: requestedUrls[index])
 
-    /** Trang đăng nhập của ô: theo nền tảng đã chỉ rõ, mặc định theo URL hiện tại. */
-    private fun loginUrlFor(index: Int): String =
-        loginUrls[index] ?: platformOf(index).loginUrl
+    /**
+     * Trang đăng nhập của ô: theo nền tảng đã chỉ rõ, mặc định theo URL hiện tại.
+     * Với trang web bất kỳ (không có trang đăng nhập chung) dùng chính URL nguồn của ô;
+     * trả về chuỗi rỗng nếu không có URL nào để tải.
+     */
+    private fun loginUrlFor(index: Int): String {
+        val explicit = loginUrls[index]
+        if (!explicit.isNullOrBlank()) return explicit
+        val platformLogin = platformOf(index).loginUrl
+        if (platformLogin.isNotBlank()) return platformLogin
+        return requestedUrls[index] ?: loadedUrls[index] ?: ""
+    }
 
     /**
      * Mở trang đăng nhập chính thức của nền tảng trong chính ô này. Sau khi đăng nhập
@@ -327,9 +339,19 @@ class PlatformWebViewManager(
      */
     fun openLogin(index: Int, type: SourceType? = null) {
         if (index == LOGIN_SLOT) closeLoginPopup()
-        loginMode += index
         if (type != null) slotTypes[index] = type
-        val loginUrl = type?.let { PlatformAdapter.of(it).loginUrl } ?: platformOf(index).loginUrl
+        val platformLogin = (type?.let { PlatformAdapter.of(it) } ?: platformOf(index)).loginUrl
+        // Trang web bất kỳ không có trang đăng nhập chung: mở lại chính URL nguồn của ô
+        // để người dùng tự đăng nhập trên trang đó. Không bao giờ tải URL rỗng.
+        val loginUrl = platformLogin.ifBlank {
+            requestedUrls[index] ?: loadedUrls[index] ?: ""
+        }
+        if (loginUrl.isBlank()) {
+            loginMode -= index
+            loginUrls.remove(index)
+            return
+        }
+        loginMode += index
         loginUrls[index] = loginUrl
         loadedUrls[index] = loginUrl
         ensureWebView(index).loadUrl(loginUrl)
@@ -350,6 +372,7 @@ class PlatformWebViewManager(
      */
     fun reload(index: Int) {
         loginMode -= index
+        loginUrls.remove(index)
         val url = requestedUrls[index] ?: webViews[index]?.url ?: return
         loadedUrls.remove(index)
 
@@ -393,6 +416,8 @@ class PlatformWebViewManager(
         if (index == LOGIN_SLOT) closeLoginPopup()
         requestedUrls.remove(index)
         loadedUrls.remove(index)
+        loginUrls.remove(index)
+        slotTypes.remove(index)
         loginMode -= index
         slotDesktopOverrides.remove(index)
         val wasAudible = index >= 0 && audibleWebViewIndex == index
@@ -424,6 +449,9 @@ class PlatformWebViewManager(
         webViews.keys.toList().forEach { destroy(it) }
     }
 
+    // JavaScript là yêu cầu bắt buộc của các trang web chính thức (TikTok/YouTube/Facebook…);
+    // ứng dụng không thêm JavaScript bridge hay inject mã vào trang.
+    @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(index: Int): WebView {
         val webView = WebView(context)
         webView.layoutParams = ViewGroup.LayoutParams(
@@ -507,6 +535,11 @@ class PlatformWebViewManager(
                     // Một số luồng OAuth đóng cửa sổ phụ và để lại about:blank.
                     // Quay lại trang đăng nhập thay vì để màn hình đen.
                     val retryLoginUrl = loginUrlFor(index)
+                    if (retryLoginUrl.isBlank()) {
+                        // Không có trang đăng nhập để tải (trang web không có URL nguồn).
+                        loginMode -= index
+                        return
+                    }
                     updateState(index) {
                         it.copy(
                             status = WebPageStatus.LOADING,
@@ -592,13 +625,14 @@ class PlatformWebViewManager(
                 if (!request.isForMainFrame) return
                 val statusCode = errorResponse.statusCode
                 if (statusCode < 400) return
+                val platformName = platformOf(index).type.shortLabel
                 val isGoogleAuth = request.url.host?.contains("google.", ignoreCase = true) == true
                 if (index in loginMode && isGoogleAuth) {
                     updateState(index) {
                         it.copy(
                             status = WebPageStatus.ERROR,
                             errorMessage = "Google chặn đăng nhập trong WebView (HTTP $statusCode). " +
-                                "Hãy dùng email hoặc số điện thoại trong trang đăng nhập TikTok.",
+                                "Hãy dùng email hoặc số điện thoại trong trang đăng nhập $platformName.",
                         )
                     }
                     return
@@ -607,7 +641,7 @@ class PlatformWebViewManager(
                     updateState(index) {
                         it.copy(
                             status = WebPageStatus.LOGIN_REQUIRED,
-                            errorMessage = "TikTok yêu cầu đăng nhập hoặc chặn truy cập (HTTP $statusCode). " +
+                            errorMessage = "$platformName yêu cầu đăng nhập hoặc chặn truy cập (HTTP $statusCode). " +
                                 "Bấm Đăng nhập để mở trang đăng nhập chính thức.",
                         )
                     }
@@ -617,7 +651,7 @@ class PlatformWebViewManager(
                     it.copy(
                         status = WebPageStatus.ERROR,
                         errorMessage = if (statusCode == 429) {
-                            "TikTok giới hạn số lần truy cập (HTTP 429). Chờ vài phút rồi tải lại."
+                            "$platformName giới hạn số lần truy cập (HTTP 429). Chờ vài phút rồi tải lại."
                         } else {
                             "Trang trả về HTTP $statusCode."
                         },
@@ -705,6 +739,8 @@ class PlatformWebViewManager(
         retiredLoginPopup = popup
     }
 
+    // JavaScript cần cho trang đăng nhập/OAuth chính thức; không có JavaScript bridge nào được thêm.
+    @SuppressLint("SetJavaScriptEnabled")
     private fun createLoginPopup(mainView: WebView): WebView {
         val popup = WebView(context)
         popup.setBackgroundColor(Color.WHITE)
@@ -754,7 +790,8 @@ class PlatformWebViewManager(
                 }
                 flushCookies()
                 if (mainView === webViews[LOGIN_SLOT] && mainView.parent != null) {
-                    mainView.loadUrl(loginUrlFor(LOGIN_SLOT))
+                    val retryLoginUrl = loginUrlFor(LOGIN_SLOT)
+                    if (retryLoginUrl.isNotBlank()) mainView.loadUrl(retryLoginUrl)
                 }
             }, delayMs)
         }
@@ -852,6 +889,8 @@ class PlatformWebViewManager(
         liveIndices.forEach { setMuted(it, it != current) }
     }
 
+    // Đã kiểm tra muteSupported (WebViewFeature.MUTE_AUDIO) ngay bên dưới trước khi gọi API.
+    @SuppressLint("RequiresFeature")
     private fun applyMute(index: Int, muted: Boolean) {
         if (!muteSupported) return
         val webView = webViews[index] ?: return

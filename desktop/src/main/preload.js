@@ -18,7 +18,6 @@ contextBridge.exposeInMainWorld('bop', {
   openNotes: () => ipcRenderer.invoke('bop:notes-open'),
   setNotesSync: (enabled) => ipcRenderer.invoke('bop:notes-enable', enabled === true),
   copyNotesPairing: () => ipcRenderer.invoke('bop:notes-copy-pairing'),
-  saveNotesPairingQr: () => ipcRenderer.invoke('bop:notes-save-pairing-qr'),
 
   addSpace: (request) => ipcRenderer.invoke('bop:add-space', request || {}),
   removeSpace: (id) => ipcRenderer.invoke('bop:remove-space', id),
@@ -79,8 +78,6 @@ contextBridge.exposeInMainWorld('bop', {
     // Opens the platform's own sign-in page in the tile; Reload returns to the live link.
     login: (index) => ipcRenderer.invoke('bop:live-login', index),
     toggleMute: (index) => ipcRenderer.invoke('bop:live-mute', index),
-    // Tapping the tile that is already maximised returns to the grid.
-    zoom: (index) => ipcRenderer.invoke('bop:live-zoom', index == null ? null : index),
   },
 
   // The email password vault ("két mật khẩu", 2.5.0). The list carries no password in any form;

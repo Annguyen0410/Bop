@@ -153,7 +153,7 @@ fun PlatformLoginDialog(
                     fontSize = 9.sp,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { manager.openLogin(PlatformWebViewManager.LOGIN_SLOT) }) {
+                TextButton(onClick = { manager.openLogin(PlatformWebViewManager.LOGIN_SLOT, type) }) {
                     Text("Tải lại", color = LiveQuadMuted, fontSize = 11.sp)
                 }
             }

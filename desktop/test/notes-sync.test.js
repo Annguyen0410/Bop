@@ -110,6 +110,15 @@ test('private LAN server requires encrypted valid requests and merges notes', as
   assert.equal(invalidShape.error, 'invalid pairing or request');
 });
 
+test('local edits are acknowledged only when sent notes come back; nothing pending is acknowledged at once', () => {
+  const note = { id: 'note-0001', text: 'one' };
+  assert.strictEqual(notes.localChangesAcknowledged({ dirtyBefore: false, localNotes: [note], result: [] }), true);
+  assert.strictEqual(notes.localChangesAcknowledged({ dirtyBefore: true, localNotes: [], result: [] }), true,
+    'an empty local set has nothing to wait for and must not resync forever');
+  assert.strictEqual(notes.localChangesAcknowledged({ dirtyBefore: true, localNotes: [note], result: [note] }), true);
+  assert.strictEqual(notes.localChangesAcknowledged({ dirtyBefore: true, localNotes: [note], result: [] }), false);
+});
+
 test('oversized encrypted frames are rejected before attempting to buffer the whole request', async (context) => {
   const server = notes.createServer({ token, port: 0, host: '127.0.0.1', getNotes: () => [], onNotes: () => {} });
   context.after(() => server.close());

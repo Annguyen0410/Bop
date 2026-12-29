@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.twoaccmess.live.source.SourceType
 
 /**
  * Gắn WebView của một ô vào Compose. WebView được giữ trong [PlatformWebViewManager]
@@ -14,6 +15,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 @Composable
 fun LiveWebViewTile(
     slotIndex: Int,
+    sourceType: SourceType,
     url: String,
     manager: PlatformWebViewManager,
     reloadToken: Int,
@@ -24,7 +26,7 @@ fun LiveWebViewTile(
         AndroidView(
             factory = { manager.obtain(slotIndex) },
             modifier = modifier,
-            update = { manager.loadIfNeeded(slotIndex, url) },
+            update = { manager.loadIfNeeded(slotIndex, url, sourceType) },
         )
     }
 

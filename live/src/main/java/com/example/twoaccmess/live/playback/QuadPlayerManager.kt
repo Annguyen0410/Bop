@@ -1,8 +1,10 @@
 package com.example.twoaccmess.live.playback
 
+import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.twoaccmess.live.data.AppSettings
@@ -43,9 +45,6 @@ data class NativeSlotState(
 ) {
     val isActive: Boolean
         get() = status == NativePlaybackStatus.PLAYING || status == NativePlaybackStatus.BUFFERING
-
-    val hasSurface: Boolean
-        get() = videoWidth > 0 && videoHeight > 0
 }
 
 /**
@@ -80,6 +79,7 @@ interface PlaybackEngine {
  * Quản lý đúng tối đa 4 ExoPlayer, mỗi ô một player độc lập.
  * Mọi thao tác player diễn ra trên main thread; không tạo player trong Composable.
  */
+@OptIn(UnstableApi::class)
 class QuadPlayerManager(
     context: android.content.Context,
     private val playerFactory: PlayerFactory = PlayerFactory(context.applicationContext),
@@ -185,8 +185,6 @@ class QuadPlayerManager(
         volumes[index] = volume.coerceIn(0f, 1f)
         applyVolumes()
     }
-
-    fun volumeOf(index: Int): Float = volumes[index] ?: 1f
 
     override fun stopAll() {
         audibleSlots = emptySet()

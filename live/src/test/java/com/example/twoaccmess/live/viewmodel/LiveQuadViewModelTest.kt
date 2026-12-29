@@ -132,6 +132,88 @@ class LiveQuadViewModelTest {
     }
 
     @Test
+    fun nonTikTokWebSourcesNeverCreateNativePlayerAndCannotBeMuted() = runTest(dispatcher) {
+        val harness = harness()
+        advanceUntilIdle()
+        val sources = listOf(
+            SourceType.YOUTUBE_WEB to "https://www.youtube.com/@creator/live",
+            SourceType.FACEBOOK_WEB to "https://www.facebook.com/creator/videos/12345",
+            SourceType.WEB to "https://kick.com/creator",
+        )
+
+        sources.forEachIndexed { index, (type, url) ->
+            harness.vm.openAddLive(index)
+            harness.vm.setDraftType(type)
+            harness.vm.setDraftUrl(url)
+            harness.vm.connectDraft()
+            advanceUntilIdle()
+
+            assertEquals(type, harness.vm.uiState.value.slots[index].source?.type)
+            assertTrue(harness.engine.detachCalls.contains(index))
+            assertTrue(harness.engine.attached.isEmpty())
+
+            harness.vm.toggleAudio(index)
+            assertTrue(harness.vm.uiState.value.message?.contains("WebView") == true)
+            assertTrue(harness.engine.audible.isEmpty())
+
+            harness.vm.togglePause(index)
+            assertTrue(harness.vm.uiState.value.message?.contains("WebView") == true)
+        }
+    }
+
+    @Test
+    fun savedWebSlotsRestoreWithoutAttachingNativePlayers() = runTest(dispatcher) {
+        val harness = harness(
+            slots = listOf(
+                LiveSlot(0, StreamSource(SourceType.YOUTUBE_WEB, "https://www.youtube.com/@a/live", "YT")),
+                LiveSlot(1, StreamSource(SourceType.TIKTOK_WEB, "https://www.tiktok.com/@a/live", "TikTok")),
+                LiveSlot(2, StreamSource(SourceType.FACEBOOK_WEB, "https://www.facebook.com/a/videos/1", "FB")),
+                LiveSlot(3, StreamSource(SourceType.WEB, "https://kick.com/a", "Kick")),
+            ),
+        )
+        advanceUntilIdle()
+
+        val state = harness.vm.uiState.value
+        assertTrue(state.isLoaded)
+        assertTrue(harness.engine.attached.isEmpty())
+        assertTrue(harness.engine.detachCalls.isEmpty())
+        assertTrue(state.audibleSlots.isEmpty())
+        assertEquals(
+            setOf(
+                SourceType.YOUTUBE_WEB,
+                SourceType.TIKTOK_WEB,
+                SourceType.FACEBOOK_WEB,
+                SourceType.WEB,
+            ),
+            state.slots.mapNotNull { it.source?.type }.toSet(),
+        )
+    }
+
+    @Test
+    fun reloadSlotOnWebSourcesBumpsReloadTokenInsteadOfRetryingNativePlayer() = runTest(dispatcher) {
+        val harness = harness(
+            slots = listOf(
+                LiveSlot(0, StreamSource(SourceType.YOUTUBE_WEB, "https://www.youtube.com/@a/live", "YT")),
+                LiveSlot(1, StreamSource(SourceType.FACEBOOK_WEB, "https://www.facebook.com/a/videos/1", "FB")),
+                LiveSlot(2, StreamSource(SourceType.WEB, "https://kick.com/a", "Kick")),
+                LiveSlot(3, StreamSource(SourceType.TIKTOK_WEB, "https://www.tiktok.com/@a/live", "TikTok")),
+            ),
+        )
+        advanceUntilIdle()
+
+        for (index in 0..3) {
+            harness.vm.reloadSlot(index)
+            harness.vm.reloadSlot(index)
+        }
+        advanceUntilIdle()
+
+        assertEquals(setOf(0, 1, 2, 3), harness.vm.uiState.value.webReloadTokens.keys)
+        assertTrue(harness.vm.uiState.value.webReloadTokens.values.all { it == 2 })
+        assertTrue(harness.engine.retryCalls.isEmpty())
+        assertTrue(harness.engine.attached.isEmpty())
+    }
+
+    @Test
     fun audioToggleKeepsOnlyOneAudibleSlotByDefault() = runTest(dispatcher) {
         val harness = harness(slots = fourNativeSlots())
         advanceUntilIdle()

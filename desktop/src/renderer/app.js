@@ -80,6 +80,15 @@ function render() {
   renderNav();
   renderSpaceList();
   renderPage();
+  paintAccents(document);
+}
+
+/**
+ * Accent colours are data, not styles: the page CSP is `style-src 'self'` (no inline `style` attribute),
+ * so a dot carries its colour in `data-accent` and is painted through CSSOM once it is in the DOM.
+ */
+function paintAccents(root = document) {
+  for (const node of root.querySelectorAll('[data-accent]')) node.style.background = node.dataset.accent;
 }
 
 function renderNav() {
@@ -109,7 +118,7 @@ function renderSpaceList() {
       const needsAddress = space.openable === false;
     html += `
         <button class="space-row" data-open="${esc(space.id)}" aria-current="${space.open}">
-          <span class="space-dot" style="background:${esc(space.accent)}"></span>
+          <span class="space-dot" data-accent="${esc(space.accent)}"></span>
           <span class="space-meta">
             <span class="space-label">${esc(space.label)}</span>
             <span class="space-app">${esc(space.appId)} · ${esc(space.id)}${needsAddress ? t(' · needs an address') : ''}${space.browserNote ? t(' · refused by the page') : ''}${space.watch && space.watch.enabled ? t(' · watching') : ''}</span>
@@ -121,6 +130,7 @@ function renderSpaceList() {
     }
   }
   target.innerHTML = html || `<div class="group-title">${t('No spaces yet')}</div>`;
+  paintAccents(target);
 }
 
 function card(space) {
@@ -146,8 +156,8 @@ function card(space) {
   return `
     <div class="card" data-card="${esc(space.id)}">
       <div class="card-head">
-        <span class="space-dot" style="background:${esc(space.accent)};margin-top:5px"></span>
-        <div style="flex:1;min-width:0">
+        <span class="space-dot card-dot" data-accent="${esc(space.accent)}"></span>
+        <div class="grow-min">
           <h3>${esc(space.label)} ${pending} ${vip} ${broken}</h3>
           <p>${esc(space.hosts[0] || t('no address set'))} · ${t('slot')} ${esc(space.id)}</p>
         </div>
@@ -157,7 +167,7 @@ function card(space) {
       <p class="space-app">${space.loaded ? t('Tab-title events + website alerts; authentication and live delivery are not validated.') : t('Open once to resume monitoring with saved session cookies.')}</p>
       ${space.browserNote ? `<p class="space-app warn">${esc(space.browserNote)}</p>` : ''}
       ${space.notificationStatus ? `<p class="space-app">${esc(space.notificationStatus)}</p>` : ''}
-      <p style="margin-top:8px">${layout} ${watching} ${space.watch && space.watch.enabled ? `<span class="space-app">· ${esc(checked)}</span>` : ''}</p>
+      <p class="card-meta">${layout} ${watching} ${space.watch && space.watch.enabled ? `<span class="space-app">· ${esc(checked)}</span>` : ''}</p>
       <div class="card-actions">
         <button class="primary" data-open="${esc(space.id)}">${t('Open')}</button>
         <button class="ghost" data-watch="${esc(space.id)}">${t('Watch')}</button>
@@ -190,7 +200,7 @@ const expandedLists = new Set();
 
 /**
  * The kind sections' card grids, with one fold per app ([bopSpaceGroups], shared with the bubble menu
- * and the phone): an app with more than two spaces shows as one named list row until the user unfolds
+ * and the phone): an app with two or more spaces shows as one named list row until the user unfolds
  * it. A list sits where its first space sat; everything else keeps its place.
  */
 function spaceBlocks(list) {
@@ -244,10 +254,11 @@ function renderSpaces() {
     ${mail.length ? `<div class="section-title"><h2>${t('Mail')}</h2><span>${mail.length}</span></div>${spaceBlocks(mail)}` : ''}
     ${ai.length ? `<div class="section-title"><h2>${t('AI accounts')}</h2><span>${ai.length}</span></div>${spaceBlocks(ai)}` : ''}
     ${tasks.length ? `<div class="section-title"><h2>${t('Tasks &amp; earnings')}</h2><span>${tasks.length}</span></div>${spaceBlocks(tasks)}` : ''}
-    ${state.enabled.length ? '' : `<div class="empty" style="margin-top:22px">${t('No spaces yet. Add one — a message account, an AI account or a task panel.')}</div>`}
+    ${state.enabled.length ? '' : `<div class="empty empty-spaced">${t('No spaces yet. Add one — a message account, an AI account or a task panel.')}</div>`}
     <div class="note">
       ${t('<b>Desktop-only:</b> a watched space is re-read every {n} minutes (its own interval when set) and cards you when the page changes. This is the part the Android build cannot do, because a closed WebView gets no push. Watching compares the page title and body text (or your selector); readings and notification previews are not written to disk. Settings and opened-space ids are saved.', { n: state.enabled.find((s) => s.watch && s.watch.enabled)?.watch?.minutes || 10 })}
     </div>`;
+  paintAccents(el('main'));
   el('hero-add').addEventListener('click', () => openPicker());
   for (const button of el('main').querySelectorAll('[data-list-toggle]')) {
     button.addEventListener('click', () => {
@@ -267,7 +278,7 @@ function renderNotes() {
       ${sync.enabled ? `<div class="note">${sync.running ? t('Listening only on your private Wi‑Fi.') : esc(sync.error || t('Starting LAN listener…'))}<br/>${t('Pair code:')} <code>${esc(sync.pairingCode || t('No private Wi‑Fi address found; connect to Wi‑Fi then refresh.'))}</code><br/>${t('<b>Encrypted end-to-end.</b> Keep the code private; turn sync off to revoke it.')}</div>` : `<div class="note">${t('LAN sync is off until you enable it. Notes stay on this computer.')}</div>`}
     </div>
     <div class="section-title"><h2>${t('Recent notes')}</h2><span>${state.notes.length}</span></div>
-    ${state.notes.length ? [...state.notes].slice(-20).reverse().map(note => `<div class="alert"><div style="flex:1"><div class="row-title">${t('{sender} · {when}', { sender: esc(note.sender), when: esc(new Date(note.timestamp).toLocaleString()) })}</div>${note.text ? `<div class="body">${esc(note.text)}</div>` : ''}${note.image ? `<div class="body">${t('▧ Image attached')}</div>` : ''}</div></div>`).join('') : `<div class="empty">${t('No notes yet. Open Quick notes to add one.')}</div>`}`;
+    ${state.notes.length ? [...state.notes].slice(-20).reverse().map(note => `<div class="alert"><div class="grow-min"><div class="row-title">${t('{sender} · {when}', { sender: esc(note.sender), when: esc(new Date(note.timestamp).toLocaleString()) })}</div>${note.text ? `<div class="body">${esc(note.text)}</div>` : ''}${note.image ? `<div class="body">${t('▧ Image attached')}</div>` : ''}</div></div>`).join('') : `<div class="empty">${t('No notes yet. Open Quick notes to add one.')}</div>`}`;
   el('open-notes').addEventListener('click', () => window.bop.openNotes());
   el('toggle-notes-sync').addEventListener('click', async () => { await window.bop.setNotesSync(!state.notesSync.enabled); await refresh(); });
 }
@@ -277,7 +288,7 @@ function renderAlerts() {
   const unread = sorted.filter((alert) => !alert.acknowledged).length;
   el('main').innerHTML = `
     <div class="section-title"><h2>${t('Catch up.')}</h2><span>${t('{unread} unread · {total} total', { unread, total: sorted.length })}</span></div>
-    <div style="display:flex;gap:8px;margin:12px 0 18px">
+    <div class="alert-tools">
       <button class="primary" id="check-now">${t('Check watched pages now')}</button>
       <button class="ghost" id="ack-all" ${unread ? '' : 'disabled'}>${t('Mark all read')}</button>
       <button class="ghost" id="clear-alerts" ${sorted.length ? '' : 'disabled'}>${t('Clear')}</button>
@@ -293,7 +304,7 @@ function alertCard(alert) {
   const space = state.enabled.find((value) => value.id === alert.spaceId);
   return `
     <div class="alert kind-${kind} ${alert.acknowledged ? '' : 'unread'}">
-      <div style="flex:1;min-width:0">
+      <div class="grow-min">
         <div class="row-title">${esc(alert.title)}</div>
         <div class="body">${esc(alert.body)}</div>
         <div class="card-actions">
@@ -325,7 +336,7 @@ function renderSettings() {
       </div>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Floating bubble')}</h3>
       <p>${t('One round bubble that stays exactly where you drop it, with its own centred space menu.')}</p>
       <div class="card-actions">
@@ -363,7 +374,7 @@ function renderSettings() {
       <div class="note">${t('Press the bubble anywhere and drag: it follows the pointer and stays exactly where you let go — any spot on the screen, including the middle of it, and only the screen edge moves it back. A press that does not travel is a click, so the space menu is as easy to open as before: one click opens it, a double-click does what the setting above says, and a right-click opens a quick menu.')}</div>` : ''}
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Startup, tray &amp; background pages')}</h3>
       <p>${t('Bop is a monitor: it should already be listening before the first message arrives, and it should live in the tray instead of in your way.')}</p>
       <div class="card-actions">
@@ -403,7 +414,7 @@ function renderSettings() {
       <div class="note">${t("Bop keeps no cache after it closes. On the way out it empties every disposable cache — the Chromium HTTP cache and the sites' own offline (service-worker) caches through the engine's own APIs, and the engine's files on disk: the compiled bytecode of the pages' scripts, GPU and shader caches — for this app space and the others beside it. While Bop runs, those same caches are working memory and stay capped: the budget chosen above per space, 64 MB per engine directory, and anything untouched for 14 days goes. Cookies, sign-ins, local storage and website data are preserved in every one of these steps. The one cost is stated plainly: the first time a page opens in a new session it compiles its scripts again, and a cleared site page may fetch its bytes again. Portable launch files are separately kept to one fixed unpack folder; abandoned old copies are swept.")}</div>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Updates')}</h3>
       <p>Bop ${esc(state.versions.app)} · ${updateLine()}</p>
       <div class="card-actions">
@@ -413,20 +424,20 @@ function renderSettings() {
       <div class="note">${t('Bop checks the project\'s own release page and opens it in your browser. It never downloads or replaces a binary by itself — the builds are not code-signed yet, and an updater is how unsigned software usually gets replaced by something else.')}</div>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Message sound')}</h3>
       <p>${t('Bop requests the operating system\'s short notification sound for each new detected signal. OS permissions, Focus Assist and mute still apply; a portable installation may have no working OS toast/sound.')}</p>
       <button class="${state.messageSound ? 'primary' : 'ghost'}" id="toggle-message-sound">${state.messageSound ? t('On') : t('Muted')}</button>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Linked notes')}</h3>
       <p>${t('A private, end-to-end encrypted connection lets your Android and desktop notes meet on the same Wi‑Fi. Images are supported. No cloud account or relay.')}</p>
       <div class="card-actions"><button class="primary" id="settings-notes-open">${t('Open quick notes')}</button><button class="${state.notesSync.enabled ? 'primary' : 'ghost'}" id="settings-notes-toggle">${state.notesSync.enabled ? t('Stop LAN sync') : t('Start LAN sync')}</button></div>
       ${state.notesSync.enabled ? `<div class="note">${state.notesSync.running ? t('Listening') : esc(state.notesSync.error || t('Starting'))} · ${esc(state.notesSync.addresses[0] || t('No private IPv4 address found'))}:${state.notesSync.port}<br/>${t('Pairing token:')} <code>${esc(state.notesSync.token)}</code><br/>${t('LAN only · encrypted. Keep the token private.')}</div>` : ''}
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Watching')}</h3>
       <p>${t('Re-read watched pages while Bop is running.')}</p>
       <div class="card-actions">
@@ -436,7 +447,7 @@ function renderSettings() {
       <div class="note">${t('Pages are read, never reloaded, so a chat you are in the middle of is left alone. A read that fails (offline, logged out) is never reported as a change. Consecutive failures stretch the interval so a broken page is not hammered.')}</div>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Sessions')}</h3>
       <p>${t('Each space is a separate Chromium session — separate cookies, storage and cache.')}</p>
       <div class="card-actions">
@@ -445,7 +456,7 @@ function renderSettings() {
       <div class="note">${t('Clearing removes cookies and site storage for that space only. Other spaces stay signed in.')}</div>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('App spaces · parallel copies of Bop')}</h3>
       <p>${t('Every app space is a whole Bop of its own — its own spaces, saved logins, notes and settings — and two of them can run side by side, the way a parallel-space tool runs a second copy of an app next to the first. Opening Bop always lands straight inside the last app space you used.')}</p>
       <dl class="kv">
@@ -470,7 +481,7 @@ function renderSettings() {
       <div class="note">${t('Switch closes this copy and reopens Bop inside the chosen app space; Open beside starts a second, independent Bop next to this one — its own tray icon, its own bubble, its own windows. Nothing crosses between app spaces: no cookie, no login, no note, no watch. Deleting an app space erases its whole profile and nothing else, and the Main app space is permanent because it is the profile this install has always had.')}</div>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card card-gap">
       <h3>${t('Diagnostics')}</h3>
       <dl class="kv">
         <dt>${t('Bop')}</dt><dd>${esc(v.app)}</dd>
@@ -484,18 +495,30 @@ function renderSettings() {
     </div>`;    el('settings-notes-open').addEventListener('click', () => window.bop.openNotes());
   el('settings-notes-toggle').addEventListener('click', async () => { await window.bop.setNotesSync(!state.notesSync.enabled); await refresh(); });
   el('space-create').addEventListener('click', async () => {
-    const name = el('space-new').value;
-    const result = await window.bop.appSpaceCreate(name);
-    appSpaceError = result && result.error ? result.error : '';
+    try {
+      const name = el('space-new').value;
+      const result = await window.bop.appSpaceCreate(name);
+      appSpaceError = result && result.error ? result.error : '';
+    } catch (failure) {
+      appSpaceError = failure && failure.message ? failure.message : 'The app space could not be created.';
+    }
     await refresh();
   });
   for (const button of el('main').querySelectorAll('[data-space-switch]')) {
-    button.addEventListener('click', async () => { appSpaceError = ''; await window.bop.appSpaceSwitch(button.dataset.spaceSwitch); });
+    button.addEventListener('click', async () => {
+      appSpaceError = '';
+      try { await window.bop.appSpaceSwitch(button.dataset.spaceSwitch); }
+      catch (failure) { appSpaceError = failure && failure.message ? failure.message : 'The app space could not be switched.'; await refresh(); }
+    });
   }
   for (const button of el('main').querySelectorAll('[data-space-open]')) {
     button.addEventListener('click', async () => {
-      const result = await window.bop.appSpaceOpen(button.dataset.spaceOpen);
-      appSpaceError = result && result.error ? result.error : '';
+      try {
+        const result = await window.bop.appSpaceOpen(button.dataset.spaceOpen);
+        appSpaceError = result && result.error ? result.error : '';
+      } catch (failure) {
+        appSpaceError = failure && failure.message ? failure.message : 'The app space could not be opened.';
+      }
       await refresh();
     });
   }
@@ -570,7 +593,7 @@ const GUIDE = [
 function renderGuide() {
   el('main').innerHTML = `
     <div class="section-title"><h2>${t('The tiny manual.')}</h2><span>${t('Everything useful, nothing in the way')}</span></div>
-    ${GUIDE.map(([title, body]) => `<div class="card" style="margin-bottom:12px"><h3>${esc(t(title))}</h3><p>${esc(t(body))}</p></div>`).join('')}
+    ${GUIDE.map(([title, body]) => `<div class="card card-gap-bottom"><h3>${esc(t(title))}</h3><p>${esc(t(body))}</p></div>`).join('')}
     <div class="note">${t('Bop is an independent hub, not an official client. A loaded page is not proof of authentication or message delivery. No tab-title marker or website event means no supported detection source; Bop does not invent one.')}</div>`;
 }
 
@@ -715,7 +738,7 @@ function openEdit(id, note = null) {
       <div class="card-actions">${space.extraHosts.map((host) => `<button class="ghost" data-revoke-host="${esc(host)}" title="${t('Block this host again')}">${esc(host)} ✕</button>`).join('')}</div>
       <div class="note">${t('These were granted one at a time when a sign-in page tried to open. Removing one blocks that host again; the next sign-in asks you instead of opening it.')}</div>
     </div>` : ''}
-    <h3 style="margin-top:16px">${t('Watching')}</h3>
+    <h3 class="subhead">${t('Watching')}</h3>
     <div class="field"><label for="edit-watch"><input type="checkbox" id="edit-watch" ${space.watch.enabled ? 'checked' : ''} /> ${t('Watch this page for changes')}</label></div>
     <div class="field"><label for="edit-minutes">${t('Minutes between checks')}</label>
       <input id="edit-minutes" type="number" min="1" max="720" value="${esc(space.watch.minutes)}" /></div>
@@ -729,7 +752,7 @@ function openEdit(id, note = null) {
     <div class="note">${esc(app ? app.login : '')} ${t('If a sign-in page lives on another domain, Bop now asks before opening it and remembers your answer for this space only.')}</div>
     ${space.browserNote && space.kind !== 'ai' ? `<div class="note">${esc(space.browserNote)}</div>` : ''}
     ${space.kind === 'ai' ? `<div class="note">${t('Google and some identity providers block sign-in inside embedded browsers. Open the official home page in your system browser and start a fresh sign-in there; do not retry an old Google callback URL. That browser session will not sync into this Bop space.')}</div>` : ''}
-    <div class="card-actions" style="margin-top:14px">
+    <div class="card-actions">
       <button class="primary" id="save">${t('Save')}</button>
       <button class="ghost" id="reload">${t('Reload page')}</button>
       ${space.kind === 'ai' ? `<button class="ghost" id="open-ai-browser">${t('Open AI site in browser')}</button>` : ''}
@@ -828,10 +851,15 @@ function renameAppSpace(id) {
     </div>`);
   el('space-name-cancel').addEventListener('click', closeModal);
   el('space-name-save').addEventListener('click', async () => {
-    const result = await window.bop.appSpaceRename(id, el('space-name').value);
-    appSpaceError = result && result.error ? result.error : '';
-    closeModal();
-    await refresh();
+    try {
+      const result = await window.bop.appSpaceRename(id, el('space-name').value);
+      appSpaceError = result && result.error ? result.error : '';
+    } catch (failure) {
+      appSpaceError = failure && failure.message ? failure.message : 'The app space could not be renamed.';
+    } finally {
+      closeModal();
+      await refresh();
+    }
   });
 }
 
@@ -849,10 +877,15 @@ function confirmAppSpaceDelete(id) {
     </div>`);
   el('space-delete-cancel').addEventListener('click', closeModal);
   el('space-delete-confirm').addEventListener('click', async () => {
-    const result = await window.bop.appSpaceDelete(id);
-    appSpaceError = result && result.error ? result.error : '';
-    closeModal();
-    await refresh();
+    try {
+      const result = await window.bop.appSpaceDelete(id);
+      appSpaceError = result && result.error ? result.error : '';
+    } catch (failure) {
+      appSpaceError = failure && failure.message ? failure.message : 'The app space could not be deleted.';
+    } finally {
+      closeModal();
+      await refresh();
+    }
   });
 }
 
@@ -894,7 +927,7 @@ function openWatch(id) {
     <div class="note">${space.watch.lastCheckAt ? t('Last checked {ago}.', { ago: esc(ago(space.watch.lastCheckAt)) }) : t('Not checked yet — the first reading never raises a card.')}
       ${space.watch.lastChangeAt ? t(' Last change {ago}.', { ago: esc(ago(space.watch.lastChangeAt)) }) : ''}
       ${space.watch.failures ? t(' {n} failed read(s) in a row; the interval is stretched.', { n: space.watch.failures }) : ''}</div>
-    <div class="card-actions" style="margin-top:14px">
+    <div class="card-actions">
       <button class="primary" id="ok">${t('Save')}</button>
       <button class="ghost" id="cancel">${t('Cancel')}</button>
     </div>`);
@@ -939,15 +972,15 @@ function liveCell(slot) {
   const hidden = liveZoomed != null && !big;
   const has = !!slot.url;
   return `
-    <div class="card" style="padding:12px;${hidden ? 'display:none;' : ''}">
-      <div data-live-cell="${slot.index}" style="height:${big ? '520px' : '210px'};border-radius:14px;background:rgba(127,127,127,.12);display:flex;align-items:center;justify-content:center;padding:10px;text-align:center">
+    <div class="card live-card${hidden ? ' is-hidden' : ''}">
+      <div data-live-cell="${slot.index}" class="live-cell${big ? ' is-big' : ''}">
         ${slot.started ? '' : `<span class="count">${has ? esc(liveStatusWord(slot)) : t('Empty tile · paste a link below')}</span>`}
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px">
-        <strong style="margin-right:auto">${esc(slot.label || t('Tile {n}', { n: slot.index + 1 }))}</strong>
+      <div class="live-row">
+        <strong class="push-right">${esc(slot.label || t('Tile {n}', { n: slot.index + 1 }))}</strong>
         <span class="count">${esc(liveStatusWord(slot))}</span>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+      <div class="live-actions">
         ${has && !slot.started ? `<button class="pill" data-live-action="start" data-live-index="${slot.index}">${t('Start')}</button>` : ''}
         ${has && slot.started ? `<button class="pill" data-live-action="stop" data-live-index="${slot.index}">${t('Stop')}</button>` : ''}
         ${has && slot.started ? `<button class="ghost" data-live-action="reload" data-live-index="${slot.index}">${t('Reload')}</button>` : ''}
@@ -966,15 +999,15 @@ function renderLive() {
     || { index, type: null, url: '', label: '', muted: true, started: false, status: 'idle', error: null });
   el('main').innerHTML = `
     <section class="hero">
-      <div class="eyebrow">${t('MULTI-LIVE · BOP 2.5.0')}</div>
+      <div class="eyebrow">${t('MULTI-LIVE · BOP 2.6.0')}</div>
       <h1>${t('Four lives at once.')}</h1>
       <div class="hero-row">
         <span class="count">${t('TikTok · YouTube · Facebook · any page · HLS/DASH. Each tile plays the official page itself — no stream is ever extracted.')}</span>
       </div>
     </section>
-    <div class="card" style="padding:14px;margin-top:16px">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <select id="live-type" style="padding:10px 12px;border-radius:12px">
+    <div class="card pad-card top-card">
+      <div class="row-wrap">
+        <select id="live-type" class="field-pill">
           <option value="">${t('Auto (from link)')}</option>
           <option value="TIKTOK_WEB">TikTok</option>
           <option value="YOUTUBE_WEB">YouTube</option>
@@ -983,13 +1016,13 @@ function renderLive() {
           <option value="HLS">HLS</option>
           <option value="DASH">DASH</option>
         </select>
-        <input id="live-url" placeholder="${t('Live link or share link')}" style="flex:1;min-width:220px;padding:10px 12px;border-radius:12px" />
-        <input id="live-label" placeholder="${t('Label (optional)')}" style="width:180px;padding:10px 12px;border-radius:12px" />
+        <input id="live-url" class="field-pill live-url-input" placeholder="${t('Live link or share link')}" />
+        <input id="live-label" class="field-pill live-label-input" placeholder="${t('Label (optional)')}" />
         <button class="pill" id="live-add">${t('＋ Add & start')}</button>
       </div>
-      <div class="count" id="live-hint" style="margin-top:8px">${t('Pasting a link picks its platform; a choice you make here wins from then on.')}</div>
+      <div class="count hint-gap" id="live-hint">${t('Pasting a link picks its platform; a choice you make here wins from then on.')}</div>
     </div>
-    <div class="live-cells" style="display:grid;grid-template-columns:${liveZoomed != null ? '1fr' : '1fr 1fr'};gap:12px;margin-top:14px">
+    <div class="live-cells${liveZoomed != null ? ' is-zoomed' : ''}">
       ${slots.map((slot) => liveCell(slot)).join('')}
     </div>
     <div class="note">${t('Saved tiles come back after a restart as slots only — nothing loads until you press Start. Sound stays off per tile until you turn it on.')}</div>`;
@@ -1004,13 +1037,13 @@ function vaultRow(entry) {
   const open = vaultRevealed && vaultRevealed.id === entry.id;
   const shown = open ? vaultRevealed.password : '••••••••';
   return `
-    <div class="card" style="padding:14px">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <strong style="margin-right:auto">${esc(entry.email)}</strong>
+    <div class="card pad-card">
+      <div class="row-wrap">
+        <strong class="push-right">${esc(entry.email)}</strong>
         ${entry.label ? `<span class="count">${esc(entry.label)}</span>` : ''}
       </div>
-      <div style="margin:8px 0;font-family:monospace">${esc(shown)}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <div class="vault-secret">${esc(shown)}</div>
+      <div class="live-actions">
         <button class="pill" data-vault-action="${open ? 'hide' : 'reveal'}" data-vault-id="${esc(entry.id)}">${open ? t('Hide') : t('Reveal')}</button>
         <button class="ghost" data-vault-action="copy" data-vault-id="${esc(entry.id)}">${t('Copy password')}</button>
         <button class="ghost" data-vault-action="remove" data-vault-id="${esc(entry.id)}">${t('Remove')}</button>
@@ -1022,22 +1055,22 @@ function renderVault() {
   const entries = vaultEntries || [];
   el('main').innerHTML = `
     <section class="hero">
-      <div class="eyebrow">${t('THE VAULT · BOP 2.5.0')}</div>
+      <div class="eyebrow">${t('THE VAULT · BOP 2.6.0')}</div>
       <h1>${t('Your email passwords, sealed.')}</h1>
       <div class="hero-row">
         <span class="count">${t('Sealed with this PC’s own key store before the disk ever sees them. Nothing is sent anywhere.')}</span>
       </div>
     </section>
-    <div class="card" style="padding:14px;margin-top:16px">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input id="vault-email" placeholder="${t('Email')}" style="flex:1;min-width:200px;padding:10px 12px;border-radius:12px" />
-        <input id="vault-password" type="password" placeholder="${t('Password')}" style="width:180px;padding:10px 12px;border-radius:12px" />
-        <input id="vault-label" placeholder="${t('Note (optional)')}" style="width:170px;padding:10px 12px;border-radius:12px" />
+    <div class="card pad-card top-card">
+      <div class="row-wrap">
+        <input id="vault-email" class="field-pill vault-email-input" placeholder="${t('Email')}" />
+        <input id="vault-password" class="field-pill vault-password-input" type="password" placeholder="${t('Password')}" />
+        <input id="vault-label" class="field-pill vault-label-input" placeholder="${t('Note (optional)')}" />
         <button class="pill" id="vault-add">${t('Save')}</button>
       </div>
-      <div class="count" id="vault-error" style="margin-top:8px"></div>
+      <div class="count hint-gap" id="vault-error"></div>
     </div>
-    ${entries.length ? entries.map(vaultRow).join('') : `<div class="empty" style="margin-top:18px">${t('Nothing here yet. Save an email and its password above.')}</div>`}
+    ${entries.length ? entries.map(vaultRow).join('') : `<div class="empty empty-gap">${t('Nothing here yet. Save an email and its password above.')}</div>`}
     <div class="note">${t('The trade-off, stated plainly: the key never leaves this PC and there is no recovery. Change PC or Windows account and these entries cannot be decrypted — you re-enter them instead of anyone being able to open them for you.')}</div>`;
 }
 

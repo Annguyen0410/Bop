@@ -24,7 +24,7 @@ function threeMessengers() {
   ];
 }
 
-test('more than two spaces of one app fold into one list named after the app', () => {
+test('two or more spaces of one app fold into one list named after the app', () => {
   const entries = spaceGroups.plan(threeMessengers(), (appId) => ({ messenger: 'Messenger' })[appId] || appId);
   assert.strictEqual(entries.length, 3);
   const group = entries.filter((entry) => entry.type === 'group')[0];

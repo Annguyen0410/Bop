@@ -219,7 +219,7 @@ class LiveQuadViewModel(
         if (slot.source == null) return
         if (!slot.isNative) {
             _uiState.value = _uiState.value.copy(
-                message = "WebView không có API tạm dừng chính thức. Dùng Tải lại để làm mới trang TikTok.",
+                message = "WebView không có API tạm dừng chính thức. Dùng Tải lại để làm mới trang.",
             )
             return
         }
@@ -236,7 +236,7 @@ class LiveQuadViewModel(
         if (slot.source == null) return
         if (!slot.isNative) {
             _uiState.value = _uiState.value.copy(
-                message = "Dùng nút loa trên ô TikTok để tắt/bật tiếng riêng của WebView đó.",
+                message = "Dùng nút loa trên ô để tắt/bật tiếng riêng của WebView đó.",
             )
             return
         }
@@ -337,7 +337,6 @@ class LiveQuadViewModel(
     override fun onCleared() {
         engine.release()
         onDispose()
-        super.onCleared()
     }
 
     // endregion

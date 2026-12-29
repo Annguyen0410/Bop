@@ -125,10 +125,46 @@ test('the registry describes what the switcher draws and never carries account d
   appSpaces.markUsed(dir, 'work');
   const described = appSpaces.describe(dir, 'work');
   assert.strictEqual(described.currentId, 'work');
+  assert.strictEqual(described.currentName, 'Work');
+  assert.strictEqual(described.mainId, 'main');
+  assert.strictEqual(described.requestedMissing, false);
   assert.strictEqual(described.nameMax, appSpaces.NAME_MAX);
   assert.deepStrictEqual(described.spaces.map((value) => [value.id, value.current]), [['main', false], ['work', true]]);
   const keys = Object.keys(described.spaces[0]).sort();
   assert.deepStrictEqual(keys, ['createdAt', 'current', 'dir', 'id', 'name'].sort());
+  assert.strictEqual(appSpaces.describe(dir, 'main', { requestedMissing: true }).requestedMissing, true);
+  assert.strictEqual(appSpaces.describe(dir, 'main').currentName, 'Main');
+});
+
+test('two long names with the same 24-character prefix get distinct, bounded ids', () => {
+  const dir = root();
+  const first = appSpaces.create(dir, `${'a'.repeat(24)} first`);
+  const second = appSpaces.create(dir, `${'a'.repeat(24)} second`);
+  assert.strictEqual(first.ok, true);
+  assert.strictEqual(second.ok, true);
+  assert.strictEqual(first.entry.id, 'a'.repeat(appSpaces.ID_MAX));
+  assert.notStrictEqual(second.entry.id, first.entry.id);
+  assert.ok(appSpaces.isId(second.entry.id));
+  assert.ok(second.entry.id.length <= appSpaces.ID_MAX);
+  assert.ok(fs.existsSync(path.join(dir, 'app-spaces', second.entry.id)));
+});
+
+test('deleting a profile that cannot be removed reports the failure and keeps its registry row', () => {
+  const dir = root();
+  appSpaces.create(dir, 'Work');
+  const profile = path.join(dir, 'app-spaces', 'work');
+  const previousCwd = process.cwd();
+  process.chdir(profile); // Windows refuses to delete a process's current directory (EPERM).
+  let result;
+  try {
+    result = appSpaces.remove(dir, 'work', 'main');
+  } finally {
+    process.chdir(previousCwd);
+  }
+  assert.strictEqual(result.ok, false);
+  assert.match(result.error, /could not be deleted/i);
+  assert.ok(appSpaces.readRegistry(dir).spaces.some((value) => value.id === 'work'),
+    'the registry only drops a row once the profile is gone');
 });
 
 test('ids and names are validated on the way in, not only on the way out', () => {

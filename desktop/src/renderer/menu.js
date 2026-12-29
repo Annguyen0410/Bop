@@ -89,10 +89,12 @@ function render(state) {
   list.innerHTML = spaces.length
     ? renderRows(spaces, state)
     : '<div class="panel-empty">No spaces yet. Add one from the dashboard.</div>';
+  // Colours travel as data (the page CSP forbids inline `style` attributes) and are painted via CSSOM.
+  for (const node of list.querySelectorAll('[data-accent]')) node.style.background = node.dataset.accent;
 }
 
 /**
- * One row per space, except that an app with more than two spaces ([bopSpaceGroups]) shows as one
+ * One row per space, except that an app with two or more spaces ([bopSpaceGroups]) shows as one
  * named list row until the user unfolds it — the same rule as the dashboard and the phone.
  */
 function renderRows(spaces, state) {
@@ -111,7 +113,7 @@ function renderRows(spaces, state) {
     ].filter(Boolean).join(' · ');
     return `
         <button class="space-row" data-open="${esc(space.id)}" title="Open ${esc(space.label)}">
-          <span class="space-dot" style="background:${esc(space.accent)}"></span>
+          <span class="space-dot" data-accent="${esc(space.accent)}"></span>
           <span class="space-meta">
             <span class="space-label">${esc(space.label)}</span>
             <span class="space-app">${esc(meta)}</span>
@@ -129,7 +131,7 @@ function renderRows(spaces, state) {
     const waiting = entry.members.reduce((total, space) => total + (space.pending || 0), 0);
     rows.push(`
         <button class="space-row" data-toggle="${esc(entry.appId)}" title="${open ? 'Fold' : 'Expand'} ${esc(entry.label)}">
-          <span class="space-dot" style="background:${esc(entry.members[0].accent)}"></span>
+          <span class="space-dot" data-accent="${esc(entry.members[0].accent)}"></span>
           <span class="space-meta">
             <span class="space-label">${esc(entry.label)}</span>
             <span class="space-app">${entry.members.length} spaces${unread ? ` · ${unread} unread` : ''}${waiting ? ` · ${waiting} card${waiting === 1 ? '' : 's'} waiting` : ''}</span>

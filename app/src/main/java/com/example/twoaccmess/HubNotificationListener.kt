@@ -69,19 +69,29 @@ class HubNotificationListener : NotificationListenerService() {
         receiverRegistered = true
         scope.launch {
             for (event in events) {
-                when (event) {
-                    is Event.Posted -> ingest(event.notification, event.version)
-                    is Event.Removed -> {
-                        capabilities.keys.removeAll { it.sourceKey == event.sourceKey }
-                        HubRepository.remove(event.sourceKey)
+                try {
+                    when (event) {
+                        is Event.Posted -> ingest(event.notification, event.version)
+                        is Event.Removed -> {
+                            capabilities.keys.removeAll { it.sourceKey == event.sourceKey }
+                            HubRepository.remove(event.sourceKey)
+                        }
+                        is Event.Snapshot -> {
+                            invalidateAll()
+                            // Re-reading active sources must not resurrect a card the user already dismissed.
+                            // Keep existing acknowledgement while upsert verifies unchanged content/generation.
+                            HubRepository.retainSources(event.notifications.map { it.first.key }.toSet())
+                            event.notifications.forEach { (notification, version) ->
+                                ingest(notification, version)
+                            }
+                        }
                     }
-                    is Event.Snapshot -> {
-                        invalidateAll()
-                        // Re-reading active sources must not resurrect a card the user already dismissed.
-                        // Keep existing acknowledgement while upsert verifies unchanged content/generation.
-                        HubRepository.retainSources(event.notifications.map { it.first.key }.toSet())
-                        event.notifications.forEach { (notification, version) -> ingest(notification, version) }
-                    }
+                } catch (failure: kotlinx.coroutines.CancellationException) {
+                    throw failure
+                } catch (failure: Throwable) {
+                    // One malformed notification or a space switch mid-ingest must never kill the
+                    // event pipeline for every notification that follows.
+                    CrashLog.write(this@HubNotificationListener, "notification listener ingest", failure)
                 }
             }
         }
@@ -195,7 +205,8 @@ class HubNotificationListener : NotificationListenerService() {
         val parsed = withContext(Dispatchers.Default) { parse(sbn.notification, previews, app.label) }
         // Recheck after background parsing: permission, lock and binding could change meanwhile.
         if (!bound || privacySuspended || epoch != privacyEpoch || sourceVersions[sbn.key] != version || HubRepository.isLocked(this) || !HubPlatform.notificationAccess(this) ||
-            HubRepository.state.value.workPreviews != workPreviews || HubRepository.state.value.account(account.accountId) != account) return
+            HubRepository.state.value.workPreviews != workPreviews ||
+            HubRepository.state.value.accounts.firstOrNull { it.accountId == account.accountId } != account) return
         val sourceConversation = if (Build.VERSION.SDK_INT >= 26) sbn.notification.shortcutId else null
         val resolved = HubRepository.ingest(sbn.packageName, serial, sbn.key, sourceConversation,
             parsed.first, parsed.second, sbn.postTime) ?: return

@@ -508,6 +508,35 @@ test('the quick hotkey is on from the start and survives every old settings file
     'a user who turned the key off keeps it off');
 });
 
+test('the saved multi-live slots are validated and round-trip through normalize', () => {
+  const saved = [
+    { type: 'TIKTOK_WEB', url: 'https://www.tiktok.com/@alice/live', label: 'Alice', muted: false },
+    null,
+    { type: 'HLS', url: 'https://cdn.example.test/stream.m3u8', label: '', muted: true },
+    null,
+  ];
+  const normalized = spaces.normalize({ version: spaces.STATE_VERSION, liveSlots: saved });
+  assert.deepStrictEqual(normalized.liveSlots, saved);
+  assert.deepStrictEqual(spaces.defaultState().liveSlots, [null, null, null, null]);
+  const dirty = spaces.normalize({
+    version: spaces.STATE_VERSION,
+    liveSlots: [
+      { type: 'WEB', url: 'javascript:alert(1)', label: 'bad', muted: false },
+      { type: 'WEB', url: 'https://example.test/a', label: 'ok', muted: false },
+      'nonsense',
+      null,
+      { type: 'WEB', url: 'https://example.test/extra', label: 'extra' },
+    ],
+  });
+  assert.deepStrictEqual(dirty.liveSlots, [
+    null,
+    { type: 'WEB', url: 'https://example.test/a', label: 'ok', muted: false },
+    null,
+    null,
+  ]);
+  assert.deepStrictEqual(spaces.normalize({ version: spaces.STATE_VERSION, liveSlots: 'nope' }).liveSlots, [null, null, null, null]);
+});
+
 test('the hub language is a stored choice among system, English and Vietnamese', () => {
   assert.equal(spaces.defaultState().language, 'system', 'a Vietnamese system speaks Vietnamese by itself');
   assert.equal(spaces.normalize({ ...spaces.defaultState(), language: 'vi' }).language, 'vi');

@@ -54,9 +54,13 @@ class PlatformAdapterTest {
     fun genericWebTreatsEveryHostAsItsOwnPlatform() {
         val adapter = PlatformAdapter.of(SourceType.WEB)
         assertTrue(adapter.isPlatformUrl("https://kick.com/somechannel"))
+        assertTrue(adapter.isLivePageUrl("https://kick.com/somechannel"))
         assertFalse(adapter.isLoginUrl("https://kick.com/somechannel"))
         assertTrue(adapter.isLoginUrl("https://kick.com/login"))
         assertEquals("kick.com · LIVE", adapter.defaultLabel("https://kick.com/somechannel"))
+        // Trang web bất kỳ không có trang đăng nhập chung: không được rơi về trang login TikTok.
+        assertEquals("", adapter.loginUrl)
+        assertFalse(adapter.isShareLink("https://kick.com/somechannel"))
     }
 
     @Test

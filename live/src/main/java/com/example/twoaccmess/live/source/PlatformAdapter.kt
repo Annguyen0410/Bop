@@ -141,12 +141,17 @@ class PlatformAdapter(val type: SourceType) {
             path.contains("/checkpoint")
     }
 
-    /** Trang đăng nhập chính thức của nền tảng, mở trong chính WebView của ô. */
+    /**
+     * Trang đăng nhập chính thức của nền tảng, mở trong chính WebView của ô.
+     * Trang web bất kỳ không có trang đăng nhập chung: chuỗi rỗng để manager dùng
+     * chính URL của ô (người dùng tự đăng nhập trên trang đó).
+     */
     val loginUrl: String
         get() = when (type) {
+            SourceType.TIKTOK_WEB -> TIKTOK_LOGIN_URL
             SourceType.YOUTUBE_WEB -> YOUTUBE_LOGIN_URL
             SourceType.FACEBOOK_WEB -> FACEBOOK_LOGIN_URL
-            else -> TIKTOK_LOGIN_URL
+            SourceType.WEB, SourceType.HLS, SourceType.DASH -> ""
         }
 
     private fun isLivePath(uri: URI): Boolean {

@@ -46,6 +46,8 @@ class EmailVaultTest {
         val onDisk = tmp.root.resolve("vault.json").readText(Charsets.UTF_8)
         assertTrue(onDisk.contains("an@example.com"))
         assertTrue(!onDisk.contains("mat-khau-rat-bi-mat"))
+        // The atomic write leaves no temporary file behind.
+        assertTrue(!tmp.root.resolve("vault.json.tmp").exists())
         // Mật khẩu mở lại được qua két.
         entries = vault.load()
         assertEquals(1, entries.size)

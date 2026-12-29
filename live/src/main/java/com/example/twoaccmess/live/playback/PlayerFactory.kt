@@ -2,9 +2,11 @@ package com.example.twoaccmess.live.playback
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -13,7 +15,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.example.twoaccmess.live.data.AppSettings
-import com.example.twoaccmess.live.data.QualityPreset
 import com.example.twoaccmess.live.source.SourceType
 import com.example.twoaccmess.live.source.StreamSource
 
@@ -21,6 +22,7 @@ import com.example.twoaccmess.live.source.StreamSource
  * Tạo ExoPlayer đã tinh chỉnh cho 4 luồng đồng thời trên Galaxy S21 Ultra 5G:
  * buffer nhỏ, ưu tiên H.264, giới hạn độ phân giải/FPS/bitrate theo preset.
  */
+@OptIn(UnstableApi::class)
 class PlayerFactory(private val context: Context) {
 
     fun create(settings: AppSettings): ExoPlayer {
@@ -92,14 +94,5 @@ class PlayerFactory(private val context: Context) {
 
     companion object {
         private const val TAG = "LiveQuadPlayer"
-
-        /** Preset mặc định cho Galaxy S21 Ultra 5G khi chưa có cấu hình người dùng. */
-        val GALAXY_S21_ULTRA_PRESET: AppSettings = AppSettings(
-            qualityPreset = QualityPreset.P360,
-            autoReconnect = true,
-            autoSaveSlots = true,
-            dataSaverMode = false,
-            singleAudioOnly = true,
-        )
     }
 }

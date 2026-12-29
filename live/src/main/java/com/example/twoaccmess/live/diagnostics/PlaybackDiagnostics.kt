@@ -14,10 +14,7 @@ data class SlotDiagnostics(
     val audioMimeType: String? = null,
     val width: Int = 0,
     val height: Int = 0,
-) {
-    val hasIssues: Boolean
-        get() = droppedFrames > 0 || decoderErrors > 0 || lastError != null
-}
+)
 
 /** Bộ đếm chẩn đoán theo từng ô, không phụ thuộc Android để unit test được. */
 class PlaybackDiagnostics {
@@ -67,10 +64,6 @@ class PlaybackDiagnostics {
 
     fun clear(index: Int) {
         _slots.update { it - index }
-    }
-
-    fun clearAll() {
-        _slots.value = emptyMap()
     }
 
     private fun update(index: Int, transform: (SlotDiagnostics) -> SlotDiagnostics) {

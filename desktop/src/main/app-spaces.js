@@ -158,8 +158,14 @@ function create(root, name, now = Date.now()) {
     return { ok: false, error: 'An app space with that name already exists.' };
   }
   const taken = new Set(registry.spaces.map((value) => value.id));
-  let id = slugFor(clean);
-  for (let suffix = 2; taken.has(id); suffix += 1) id = `${slugFor(clean)}-${suffix}`.slice(0, ID_MAX);
+  const base = slugFor(clean);
+  let id = base;
+  // The suffix has to survive the length bound: slicing the whole string after appending it turned a
+  // taken 24-character slug into the same 24-character slug forever. Shorten the base instead.
+  for (let suffix = 2; taken.has(id); suffix += 1) {
+    const tail = `-${suffix}`;
+    id = `${base.slice(0, Math.max(ID_MAX - tail.length, 0))}${tail}`;
+  }
   const fresh = { id, name: clean, createdAt: now };
   registry.spaces.push(fresh);
   writeRegistry(root, registry);
@@ -191,10 +197,20 @@ function remove(root, id, currentId) {
   if (id === currentId) return { ok: false, error: 'Switch to another app space before deleting this one.' };
   const registry = readRegistry(root);
   if (!entryFor(registry, id)) return { ok: false, error: 'That app space does not exist.' };
+  // Delete the profile first. Updating the registry first left a row whose directory was still on disk
+  // (and a failed delete with no way to report it) — the registry is only changed once the profile is gone.
+  try {
+    fs.rmSync(dirFor(root, id), { recursive: true, force: true });
+  } catch (failure) {
+    return { ok: false, error: `The app space profile could not be deleted (${failure && failure.message ? failure.message : failure}).` };
+  }
   registry.spaces = registry.spaces.filter((value) => value.id !== id);
   if (registry.lastUsed === id) registry.lastUsed = MAIN_ID;
-  writeRegistry(root, registry);
-  fs.rmSync(dirFor(root, id), { recursive: true, force: true });
+  try {
+    writeRegistry(root, registry);
+  } catch (failure) {
+    return { ok: false, error: `The app space profile was deleted, but its registry entry could not be updated (${failure && failure.message ? failure.message : failure}).` };
+  }
   return { ok: true };
 }
 
@@ -207,10 +223,14 @@ function markUsed(root, id) {
 }
 
 /** The registry's own view of itself, for the hub's switcher and for tests. */
-function describe(root, currentId) {
+function describe(root, currentId, options = {}) {
   const registry = readRegistry(root);
+  const current = entryFor(registry, currentId);
   return {
     currentId,
+    currentName: current ? current.name : MAIN_NAME,
+    mainId: MAIN_ID,
+    requestedMissing: options.requestedMissing === true,
     root,
     nameMax: NAME_MAX,
     spaces: registry.spaces.map((value) => ({

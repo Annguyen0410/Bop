@@ -72,3 +72,27 @@ test('entries need both an email and a password', async (t) => {
   assert.ok((await vault.add({ email: 'a@example.com', password: '' })).error);
   assert.deepEqual(await vault.list(), []);
 });
+
+test('a rotated key store re-encrypts the password and writes the new ciphertext back', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bop-vault-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'vault.json');
+  const sealV1 = (text) => Buffer.from(`v1:${text}`, 'utf8').toString('base64');
+  const sealV2 = (text) => Buffer.from(`v2:${text}`, 'utf8').toString('base64');
+  const first = new Vault({ file, seal: sealV1, open: (sealed) => Buffer.from(String(sealed), 'base64').toString('utf8').slice(3) });
+  const saved = await first.add({ email: 'a@example.com', password: 'rotated-secret' });
+
+  const second = new Vault({
+    file,
+    seal: sealV2,
+    open: async (sealed) => {
+      const decoded = Buffer.from(String(sealed), 'base64').toString('utf8');
+      if (decoded.startsWith('v1:')) return { password: decoded.slice(3), sealed: sealV2(decoded.slice(3)) };
+      return decoded.slice(3);
+    },
+  });
+  assert.deepEqual(await second.reveal(saved.entry.id), { password: 'rotated-secret' });
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8')).entries[0].sealedPassword;
+  assert.strictEqual(Buffer.from(stored, 'base64').toString('utf8'), 'v2:rotated-secret',
+    'the rotated ciphertext is persisted so the next launch uses the new key');
+});

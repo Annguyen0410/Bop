@@ -46,6 +46,20 @@ class AppSpacesTest {
         assertEquals("space", AppSpaces.slugFor("\uD83C\uDF38"))
     }
 
+    @Test fun aCollidingLongSlugStillGetsANewBoundedId() {
+        val base = AppSpaces.slugFor("WorkDepartmentEngineering")
+        assertEquals(AppSpaces.ID_MAX, base.length)
+        val second = AppSpaces.uniqueId("WorkDepartmentEngineering2", setOf(base))
+        assertTrue(second != base)
+        assertTrue(AppSpaces.isValidId(second))
+        assertTrue(second.length <= AppSpaces.ID_MAX)
+        // Even with several suffixes taken the loop still terminates and stays unique.
+        val third = AppSpaces.uniqueId("WorkDepartmentEngineering2", setOf(base, second))
+        assertTrue(third != base && third != second)
+        assertTrue(AppSpaces.isValidId(third))
+        assertTrue(third.length <= AppSpaces.ID_MAX)
+    }
+
     @Test fun aRegistryThatIsMissingOrBrokenAlwaysYieldsMain() {
         assertEquals(listOf(AppSpaces.MAIN), AppSpaces.parseRegistry(null).map { it.id })
         assertEquals(listOf(AppSpaces.MAIN), AppSpaces.parseRegistry("{not json").map { it.id })

@@ -9,13 +9,6 @@ import java.util.Locale
  */
 class HlsStreamAdapter {
 
-    fun mediaMimeType(type: SourceType): String? = when (type) {
-        SourceType.HLS -> "application/x-mpegURL"
-        SourceType.DASH -> "application/dash+xml"
-        // Các loại WebView không có MIME luồng native.
-        else -> null
-    }
-
     fun defaultLabel(url: String): String {
         val uri = runCatching { URI(url) }.getOrNull()
         val host = uri?.host?.lowercase(Locale.US) ?: return "Luồng native"

@@ -154,6 +154,33 @@ test('the mirror action reaches the desktop handler, and nothing invalid does', 
   assert.ok(refused.error, 'no handler, no mirror — it is refused, never silently dropped into nothing');
 });
 
+test('a listen failure closes every server already bound so a retry can bind again', async (context) => {
+  const blocker = net.createServer();
+  await new Promise((resolve, reject) => {
+    blocker.once('error', reject);
+    blocker.listen(0, '127.0.0.1', resolve);
+  });
+  let blockerClosed = false;
+  const closeBlocker = () => new Promise((resolve) => {
+    if (blockerClosed) return resolve();
+    blockerClosed = true;
+    blocker.close(() => resolve());
+  });
+  context.after(() => closeBlocker());
+  const port = blocker.address().port;
+
+  // 127.0.0.1 is taken while 127.0.0.2 is free: one listen fails after another has bound.
+  const first = notes.createServer({ token, port, hosts: ['127.0.0.1', '127.0.0.2'], ...quiet });
+  await assert.rejects(() => first.start());
+  await first.close();
+  await closeBlocker();
+
+  const retry = notes.createServer({ token, port, hosts: ['127.0.0.1', '127.0.0.2'], ...quiet });
+  context.after(() => retry.close());
+  const address = await retry.start();
+  assert.strictEqual(address.port, port, 'the retry binds the same port on both hosts');
+});
+
 test('the frame and the pairing code are exactly what Android speaks', () => {
   const frame = notes.seal(token, { action: 'read' });
   const parsed = JSON.parse(frame);

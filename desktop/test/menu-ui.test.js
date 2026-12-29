@@ -59,7 +59,7 @@ async function settle() {
 const click = (dom, selector) => dom.window.document.querySelector(selector)
   .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 
-test('an app with more than two spaces shows as one list row in the bubble menu', async () => {
+test('an app with two or more spaces shows as one list row in the bubble menu', async () => {
   const { dom, errors } = await loadMenu([
     space('A', 'messenger', 'Work'), space('B', 'facebook', 'Family'),
     space('C', 'messenger', 'Side'), space('D', 'messenger', 'Fan', { pending: 2 }),

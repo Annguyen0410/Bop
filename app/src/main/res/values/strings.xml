@@ -41,7 +41,6 @@
     <string name="web_status_fitted">Page re-fitted to this screen.</string>
     <string name="web_status_http_error">The site returned HTTP %1$d. This wrapper cannot bypass login or site restrictions.</string>
     <string name="web_status_tls">TLS certificate rejected. Do not enter credentials; check device time/network.</string>
-    <string name="web_status_blocked_navigation">Blocked navigation outside %1$s or a native-app link. This session stays inside the hub.</string>
     <string name="web_status_blocked_page">This destination is not an allowed %1$s HTTPS page.</string>
     <string name="web_status_renderer_gone">Web renderer stopped. Close and reopen this account; the saved session is unchanged.</string>
     <string name="web_status_media_disabled">Camera/microphone access is disabled in this web prototype.</string>

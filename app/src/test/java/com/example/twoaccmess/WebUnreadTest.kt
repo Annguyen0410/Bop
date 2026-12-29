@@ -23,9 +23,17 @@ class WebUnreadTest {
 
     @Test fun aTitleWithoutAMarkerIsNeverACount() {
         listOf(null, "", "   ", "Messenger", "WhatsApp Web", "TikTok - Make Your Day",
-            "Chats", "(no number)", "Messenger (web)", "Settings", "1,234 members").forEach {
+            "Chats", "(no number)", "Messenger (web)", "Settings", "1,234 members",
+            "*Draft* — notes", "* Bullet list").forEach {
             assertEquals("$it", 0, WebUnread.count(it))
         }
+    }
+
+    @Test fun aTitleOnlyCountsBadgesInKnownPositions() {
+        assertEquals(2, WebUnread.count("Chat (2) - Facebook"))
+        assertEquals(12, WebUnread.count("Messenger (12)"))
+        assertEquals(3, WebUnread.count("(3) Messenger"))
+        assertEquals(0, WebUnread.count("Release notes (2) for v2"))
     }
 
     @Test fun aNumberTooLargeToBeABadgeIsNotACount() {

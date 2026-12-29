@@ -20,7 +20,14 @@ const close = document.getElementById('close');
 
 let current = null;
 
-const WORD = { web: 'new message alert', watch: 'watched page changed', update: 'new version ready' };
+const WORD = {
+  web: 'new message alert',
+  watch: 'watched page changed',
+  update: 'new version ready',
+  health: 'monitoring needs attention',
+  blocked: 'link blocked',
+  error: 'page problem',
+};
 
 function render(payload) {
   if (!payload) return;

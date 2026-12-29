@@ -60,4 +60,22 @@ class VaultCryptoTest {
         assertFalse(VaultCrypto.isSealedFormat("mat-khau-tho"))
         assertFalse(VaultCrypto.isSealedFormat("v2:abc:def"))
     }
+
+    @Test
+    fun unicodePasswordsRoundTripThroughThePureKotlinBase64Codec() {
+        val secret = "mật-khẩu-🔐-tiếngViệt"
+        val sealed = crypto.seal(secret)
+        assertEquals(secret, crypto.open(sealed))
+        val parts = sealed.split(':')
+        assertEquals(3, parts.size)
+        // The IV is 12 bytes: 16 unpadded base64 characters; no java.util.Base64 (API 26) is involved.
+        assertEquals(16, parts[1].length)
+        assertTrue(parts[1].all { it.isLetterOrDigit() || it == '+' || it == '/' })
+    }
+
+    @Test
+    fun malformedBase64FailsInsteadOfDecryptingGarbage() {
+        assertTrue(runCatching { crypto.open("v1:!!!!:!!!!") }.isFailure)
+        assertTrue(runCatching { crypto.open("v1:abc:def") }.isFailure)
+    }
 }

@@ -3,6 +3,8 @@ package com.example.twoaccmess.vault
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -79,9 +81,23 @@ class EmailVault(
         if (!file.exists()) emptyList() else EmailVaultCodec.decode(file.readText(Charsets.UTF_8))
     }.getOrDefault(emptyList())
 
+    /**
+     * Writes the vault through a synced temporary file and an atomic rename, so a crash or kill
+     * mid-write cannot truncate vault.json and lose every saved password.
+     */
     fun save(entries: List<EmailCredential>) {
-        file.parentFile?.mkdirs()
-        file.writeText(EmailVaultCodec.encode(entries), Charsets.UTF_8)
+        val parent = file.parentFile
+        parent?.mkdirs()
+        val payload = EmailVaultCodec.encode(entries).toByteArray(Charsets.UTF_8)
+        val temp = File(parent, "${file.name}.tmp")
+        FileOutputStream(temp).use { stream ->
+            stream.write(payload)
+            stream.fd.sync()
+        }
+        if (!temp.renameTo(file)) {
+            temp.delete()
+            throw IOException("Không ghi được file két mật khẩu.")
+        }
     }
 
     /** Thêm/cập nhật một tài khoản: mật khẩu thô được mã hoá ngay tại đây. */

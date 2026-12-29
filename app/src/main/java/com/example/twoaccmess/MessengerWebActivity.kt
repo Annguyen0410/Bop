@@ -775,6 +775,24 @@ abstract class MessengerWebActivity : ComponentActivity() {
         popup = child
         popupDialog = dialog
         child.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.isForMainFrame && !WebSessionPolicy.allowedFor(app, request.url.toString())) {
+                    return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(),
+                        "Only HTTPS pages of ${app.label} are allowed in this slot.".byteInputStream())
+                }
+                return null
+            }
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                // Server-side redirects and non-GET navigations do not always reach
+                // shouldOverrideUrlLoading, so enforce the same host allowlist on page start as the
+                // main browser does.
+                if (!WebSessionPolicy.allowedFor(app, url)) {
+                    view.stopLoading()
+                    status.visibility = View.VISIBLE
+                    status.text = getString(R.string.web_status_blocked_page, app.label)
+                    dialog.dismiss()
+                }
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (WebSessionPolicy.allowedFor(app, request.url.toString())) return false
                 if (WebSessionPolicy.isSafeExternalHttps(request.url.toString())) openOutside(request.url.toString())

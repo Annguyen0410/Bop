@@ -9,9 +9,6 @@ data class LiveSlot(
     val index: Int,
     val source: StreamSource? = null,
 ) {
-    val isOccupied: Boolean
-        get() = source != null
-
     companion object {
         const val COUNT: Int = 4
 

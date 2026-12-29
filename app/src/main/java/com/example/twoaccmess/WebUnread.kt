@@ -14,12 +14,21 @@ object WebUnread {
     fun count(title: String?): Int {
         val text = title?.trim()?.take(300).orEmpty()
         if (text.isEmpty()) return 0
-        BRACKETED.find(text)?.let { return it.groupValues[1].toInt().takeIf { value -> value in 1..MAX } ?: 0 }
+        // Only the shapes messaging clients actually draw: a leading badge "(3) Messenger", a trailing
+        // badge "Messenger (12)", or an inline badge before a separator "Chat (2) - Facebook". An
+        // arbitrary parenthesised number deeper in a title ("Photos (12)") is not a marker.
+        LEADING_BRACKET.find(text)?.let { return it.groupValues[1].toInt().takeIf { value -> value in 1..MAX } ?: 0 }
+        TRAILING_BRACKET.find(text)?.let { return it.groupValues[1].toInt().takeIf { value -> value in 1..MAX } ?: 0 }
+        INFIX_BRACKET.find(text)?.let { return it.groupValues[1].toInt().takeIf { value -> value in 1..MAX } ?: 0 }
         LEADING.find(text)?.let { return it.groupValues[1].toInt().takeIf { value -> value in 1..MAX } ?: 0 }
-        return if (text.startsWith("•") || text.startsWith("●") || text.startsWith("*")) 1 else 0
+        // A bullet in front of the title is a number-less "unread" dot. A plain "*" is markdown or a
+        // draft title ("*Draft* — …"), never a badge.
+        return if (text.startsWith("•") || text.startsWith("●")) 1 else 0
     }
 
-    private val BRACKETED = Regex("\\(([0-9]{1,3})\\)")
+    private val LEADING_BRACKET = Regex("^\\(([0-9]{1,3})\\)")
+    private val TRAILING_BRACKET = Regex("\\(([0-9]{1,3})\\)\\s*$")
+    private val INFIX_BRACKET = Regex("\\(([0-9]{1,3})\\)\\s*[-–—|·:]")
     private val LEADING = Regex("^([0-9]{1,3})(?:\\s|[·•|:-])")
     enum class Move { NONE, BASELINE, RAISED, UPDATED, CLEARED }
 

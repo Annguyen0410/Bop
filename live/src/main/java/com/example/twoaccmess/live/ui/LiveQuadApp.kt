@@ -56,8 +56,19 @@ fun LiveQuadApp(
     LaunchedEffect(loginRequired) {
         if (loginRequired && !autoLoginOpened) {
             autoLoginOpened = true
-            val index = webStates.entries.firstOrNull { it.value.status == WebPageStatus.LOGIN_REQUIRED }?.key
-            loginType = uiState.slots.getOrNull(index ?: -1)?.source?.type ?: SourceType.TIKTOK_WEB
+            val index = webStates.entries
+                .firstOrNull { it.key >= 0 && it.value.status == WebPageStatus.LOGIN_REQUIRED }
+                ?.key
+            val type = index?.let { slotIndex ->
+                uiState.slots.firstOrNull { it.index == slotIndex }?.source?.type
+            }
+            if (index != null && type == SourceType.WEB) {
+                // Trang web bất kỳ tự đăng nhập ngay trong WebView của ô (không có trang
+                // đăng nhập chung); các nền tảng khác dùng màn hình đăng nhập dùng chung.
+                webViewManager.openLogin(index)
+            } else {
+                loginType = type ?: SourceType.TIKTOK_WEB
+            }
         } else if (!loginRequired) {
             autoLoginOpened = false
         }
@@ -78,7 +89,15 @@ fun LiveQuadApp(
             saveNow = viewModel::saveNow,
             webBack = { index -> webViewManager.goBack(index) },
             webLogin = { index ->
-                loginType = uiState.slots.getOrNull(index)?.source?.type ?: SourceType.TIKTOK_WEB
+                // Đọc state mới nhất thay vì giá trị uiState lúc remember (tránh closure cũ);
+                // tìm theo slot.index chứ không theo vị trí trong danh sách.
+                val type = viewModel.uiState.value.slots
+                    .firstOrNull { it.index == index }?.source?.type
+                if (type == SourceType.WEB) {
+                    webViewManager.openLogin(index)
+                } else {
+                    loginType = type ?: SourceType.TIKTOK_WEB
+                }
             },
             toggleWebMute = webViewManager::toggleMute,
             toggleWebLayout = webViewManager::toggleSlotDesktopLayout,
@@ -160,13 +179,13 @@ fun LiveQuadApp(
         }
     }
 
-    // Đợi cookie/phiên đăng nhập ổn định rồi mới tải lại các ô TikTok.
+    // Đợi cookie/phiên đăng nhập ổn định rồi mới tải lại toàn bộ ô web (TikTok/YouTube/Facebook/trang khác).
     LaunchedEffect(reloadAfterLogin) {
         if (!reloadAfterLogin) return@LaunchedEffect
         delay(700)
         webViewManager.flushCookies()
         uiState.slots
-            .filter { it.source?.type == SourceType.TIKTOK_WEB }
+            .filter { it.source?.type?.isWeb == true }
             .forEach { slot -> webViewManager.reload(slot.index) }
         reloadAfterLogin = false
     }

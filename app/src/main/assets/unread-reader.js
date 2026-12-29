@@ -130,12 +130,26 @@
     let muted = 0;
     for (let index = 0; index < rows.length; index += 1) {
       const row = rows[index];
-      const count = badgeCount(descriptor.unread ? row.querySelector(descriptor.unread) : null, descriptor.count);
+      let badge = null;
+      try {
+        badge = descriptor.unread ? row.querySelector(descriptor.unread) : null;
+      } catch (failure) {
+        return null; // an unparseable selector is a refusal, never a throw
+      }
+      const count = badgeCount(badge, descriptor.count);
       // One row whose markup no longer answers refuses the whole page: a partial sum would be reported as
       // a real, smaller unread number, which is worse than admitting the page cannot be read.
       if (count === null) return null;
       unread = Math.min(unread + count, MAX);
-      if (count > 0 && descriptor.muted && row.querySelector(descriptor.muted)) muted = Math.min(muted + count, MAX);
+      if (count > 0 && descriptor.muted) {
+        let mutedRow;
+        try {
+          mutedRow = row.querySelector(descriptor.muted);
+        } catch (failure) {
+          return null;
+        }
+        if (mutedRow) muted = Math.min(muted + count, MAX);
+      }
     }
     return { unread: unread, muted: muted };
   }

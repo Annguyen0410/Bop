@@ -30,8 +30,9 @@ Two sections carry the product argument rather than describing it:
 - **06 / Proof** lists only measurements that exist in this repository, each with a link to its raw
   report, and a plain block of what Bop cannot do.
 
-The page does not invent a store listing, a licence or a signed build. All four download links point
-at the real `v0.2.8` release assets.
+The page does not invent a store listing or a signed desktop build. All four download links point
+at the real `v2.6.0` release assets (the two desktop EXEs are unsigned; the Android APKs are signed for
+their respective application IDs).
 
 ## Modern web techniques used
 
@@ -65,8 +66,9 @@ written — a sitemap needs absolute URLs. `robots.txt` is always present.
 `dist/` is plain static files. Upload it to any static host (GitHub Pages, Cloudflare Pages, Netlify,
 S3, nginx). There is no server-side component, no environment variable at runtime and no secret.
 
-**Not deployed from this repository.** No domain has been chosen, so no live URL is claimed anywhere
-on the page.
+**Deployment.** Pushing changes under `website/` to `main` runs
+[`.github/workflows/pages.yml`](../.github/workflows/pages.yml), builds the site with the GitHub Pages
+base URL and deploys it to <https://annguyen0410.github.io/Bop/>.
 
 ## Checks
 

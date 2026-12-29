@@ -27,8 +27,8 @@ android {
         applicationId = "com.example.twoaccmess"
         minSdk = 24
         targetSdk = 37
-        versionCode = 14
-        versionName = "2.5.0"
+        versionCode = 15
+        versionName = "2.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -272,7 +272,9 @@ object HubRepository {
     fun deleteSlot(context: Context, id: AccountId): Boolean {
         if (!removeSlot(id)) return false
         try { AvatarStore.clear(context, AvatarPolicy.slot(id)) } catch (_: Exception) { /* picture is cosmetic */ }
-        try { context.deleteSharedPreferences("web-space-${id.name}") } catch (_: Exception) { /* preferences are optional */ }
+        try {
+            context.deleteSharedPreferences("web-space-${AppSpaces.namespace(AppSpaces.activeId(context))}${id.name}")
+        } catch (_: Exception) { /* preferences are optional */ }
         return true
     }
 

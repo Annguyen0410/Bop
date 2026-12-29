@@ -239,6 +239,19 @@ function makePairingCode(token, addresses = localAddresses()) {
   return { code: hosts.length ? `BOPNOTES1:${hosts[0]}:${PORT}:${token}` : '', addresses: hosts, port: PORT };
 }
 
+/**
+ * Whether this desktop's local edits were acknowledged by a sync round trip.
+ *
+ * A desktop with nothing to send (no local notes and no tombstones) has nothing to wait for: treating
+ * that as "not acknowledged" kept notesDirty true and re-synced every five seconds forever.
+ */
+function localChangesAcknowledged({ dirtyBefore, localNotes, result } = {}) {
+  if (dirtyBefore !== true) return true;
+  if (!Array.isArray(localNotes) || localNotes.length === 0) return true;
+  const returned = Array.isArray(result) ? result : [];
+  return returned.some((note) => localNotes.some((local) => local.id === note.id));
+}
+
 function parsePairingCode(code) {
   const match = typeof code === 'string' && /^BOPNOTES1:((?:\d{1,3}\.){3}\d{1,3}):\d{1,5}:([a-f0-9]{64})$/i.exec(code.trim());
   if (!match) return null;
@@ -315,13 +328,26 @@ function createServer({ token, getNotes, onNotes, onMirror, port = PORT, host, h
   }));
   return {
     start() {
-      return Promise.all(servers.map((server, index) => new Promise((resolve, reject) => {
+      // Wait for every listen attempt to settle, not just the first failure: closing only the servers
+      // that happened to answer first would leak a listener that binds a moment later, keeping the old
+      // token reachable and making every retry fail with EADDRINUSE.
+      return Promise.allSettled(servers.map((server, index) => new Promise((resolve, reject) => {
         const onError = (error) => { server.removeListener('listening', onListening); reject(error); };
         const onListening = () => { server.removeListener('error', onError); resolve(server.address()); };
         server.once('error', onError);
         server.once('listening', onListening);
         server.listen(port, listenOn[index]);
-      }))).then((bound) => ({ ...bound[0], hosts: listenOn }));
+      }))).then(async (settled) => {
+        const failed = settled.find((result) => result.status === 'rejected');
+        if (failed) {
+          await Promise.all(servers.map((server) => new Promise((resolve) => {
+            if (!server.listening) return resolve();
+            server.close(() => resolve());
+          })));
+          throw failed.reason;
+        }
+        return { ...settled[0].value, hosts: listenOn };
+      });
     },
     close() {
       return Promise.all(servers.map((server) => new Promise((resolve, reject) => {
@@ -337,5 +363,6 @@ module.exports = {
   MAX_MESSAGES, MAX_TEXT, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES, MAX_FRAME_BYTES, PORT, RATE_LIMITS,
   normalizeNote, normalizeMirror, mergeNotes, mergeNotesIncludingDeleted, isPrivatePeer: privateAddress, normalizeHost, localAddresses, listenHosts,
   connectionAdmission,
+  localChangesAcknowledged,
   keyFor, seal, open, syncWithDesktop, makePairingCode, parsePairingCode, createServer,
 };

@@ -60,19 +60,27 @@ class VaultActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             TwoAccMessTheme {
+                val loaded = remember { runCatching { vault.load() } }
                 VaultScreen(
-                    initial = runCatching { vault.load() }.getOrDefault(emptyList()),
+                    initial = loaded.getOrDefault(emptyList()),
+                    initialError = loaded.exceptionOrNull()?.let { failure ->
+                        "Không đọc được file két: ${failure.message ?: "lỗi không rõ"}."
+                    },
                     upsert = { entries, email, password, label ->
-                        val next = vault.upsert(entries, email, password, label)
-                        vault.save(next)
-                        next
+                        runCatching {
+                            val next = vault.upsert(entries, email, password, label)
+                            vault.save(next)
+                            next
+                        }
                     },
                     remove = { entries, id ->
-                        val next = vault.delete(entries, id)
-                        vault.save(next)
-                        next
+                        runCatching {
+                            val next = vault.delete(entries, id)
+                            vault.save(next)
+                            next
+                        }
                     },
-                    reveal = { entry -> runCatching { vault.reveal(entry) }.getOrDefault("") },
+                    reveal = { entry -> runCatching { vault.reveal(entry) } },
                     back = ::finish,
                 )
             }
@@ -83,15 +91,17 @@ class VaultActivity : ComponentActivity() {
 @Composable
 private fun VaultScreen(
     initial: List<EmailCredential>,
-    upsert: (List<EmailCredential>, String, String, String) -> List<EmailCredential>,
-    remove: (List<EmailCredential>, String) -> List<EmailCredential>,
-    reveal: (EmailCredential) -> String,
+    initialError: String?,
+    upsert: (List<EmailCredential>, String, String, String) -> Result<List<EmailCredential>>,
+    remove: (List<EmailCredential>, String) -> Result<List<EmailCredential>>,
+    reveal: (EmailCredential) -> Result<String>,
     back: () -> Unit,
 ) {
     var entries by remember { mutableStateOf(initial) }
     var revealedId by remember { mutableStateOf<String?>(null) }
     var revealedText by remember { mutableStateOf("") }
     var showForm by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(initialError) }
     val context = LocalContext.current
 
     Scaffold { padding ->
@@ -122,8 +132,19 @@ private fun VaultScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
+            error?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             Button(
-                onClick = { showForm = true },
+                onClick = {
+                    error = null
+                    showForm = true
+                },
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Thêm tài khoản") }
@@ -156,24 +177,49 @@ private fun VaultScreen(
                                             revealedId = null
                                             revealedText = ""
                                         } else {
-                                            revealedId = entry.id
-                                            revealedText = reveal(entry)
+                                            reveal(entry).fold(
+                                                onSuccess = {
+                                                    revealedId = entry.id
+                                                    revealedText = it
+                                                    error = null
+                                                },
+                                                onFailure = {
+                                                    revealedId = null
+                                                    revealedText = ""
+                                                    error = "Không mở được mật khẩu: ${it.message ?: "lỗi không rõ"}."
+                                                },
+                                            )
                                         }
                                     },
                                     shape = RoundedCornerShape(50),
                                 ) { Text(if (revealedId == entry.id) "Ẩn" else "Hiện") }
                                 OutlinedButton(
                                     onClick = {
-                                        val text = reveal(entry)
-                                        val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clip.setPrimaryClip(ClipData.newPlainText("mật khẩu", text))
+                                        reveal(entry).fold(
+                                            onSuccess = { text ->
+                                                val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                clip.setPrimaryClip(ClipData.newPlainText("mật khẩu", text))
+                                                error = null
+                                            },
+                                            onFailure = {
+                                                error = "Không sao chép được mật khẩu: ${it.message ?: "lỗi không rõ"}."
+                                            },
+                                        )
                                     },
                                     shape = RoundedCornerShape(50),
                                 ) { Text("Sao chép") }
                                 OutlinedButton(
                                     onClick = {
-                                        entries = remove(entries, entry.id)
-                                        if (revealedId == entry.id) revealedId = null
+                                        remove(entries, entry.id).fold(
+                                            onSuccess = {
+                                                entries = it
+                                                if (revealedId == entry.id) revealedId = null
+                                                error = null
+                                            },
+                                            onFailure = {
+                                                error = "Không xoá được tài khoản: ${it.message ?: "lỗi không rõ"}."
+                                            },
+                                        )
                                     },
                                     shape = RoundedCornerShape(50),
                                 ) { Text("Xoá") }
@@ -189,9 +235,17 @@ private fun VaultScreen(
         AddEntryDialog(
             dismiss = { showForm = false },
             save = { email, password, label ->
-                entries = upsert(entries, email, password, label)
-                showForm = false
-                revealedId = null
+                upsert(entries, email, password, label).fold(
+                    onSuccess = {
+                        entries = it
+                        showForm = false
+                        revealedId = null
+                        error = null
+                    },
+                    onFailure = {
+                        error = "Không lưu được mật khẩu: ${it.message ?: "lỗi không rõ"}."
+                    },
+                )
             },
         )
     }

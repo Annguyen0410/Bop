@@ -28,6 +28,8 @@ const updates = require('./update-check.js');
 const i18n = require('../i18n.js');
 const t = (text, vars) => i18n.t(text, vars);
 const appSpaces = require('./app-spaces.js');
+const localWindow = require('./local-window.js');
+const spaceGroups = require('../renderer/space-groups.js');
 const { spawn } = require('node:child_process');
 const threads = require('./threads.js');
 const { AccountMonitor, titleMonitoredKind } = require('./message-monitor.js');
@@ -200,12 +202,17 @@ if (!SMOKE && !LIVE_CHECK) {
 // is a different instance and runs beside this one — which is the whole point of the feature. A smoke
 // run never takes the lock, so verification can always run next to a Bop the user has open.
 const singleInstance = SMOKE || LIVE_CHECK ? true : app.requestSingleInstanceLock();
+// Set once the async start-up has built the shell, bubble and tray. A second launch that arrives while
+// the settings are still loading must not call showDashboard against a null state or race createShellWindow.
+let startupComplete = false;
+let pendingSecondInstance = false;
 if (!singleInstance) {
   app.quit();
 } else if (!SMOKE && !LIVE_CHECK) {
   // The second launch is a request to see the hub, not a second copy of it.
   app.on('second-instance', () => {
-    if (!shellWindow) createShellWindow();
+    if (!startupComplete) { pendingSecondInstance = true; return; }
+    if (!shellWindow || shellWindow.isDestroyed()) createShellWindow();
     showDashboard(openSpaceId);
   });
 }
@@ -913,12 +920,22 @@ let engineSweepTimer = null;
 
 function sweepEngineCaches() {
   try {
-    const result = engineCaches.sweep(app.getPath('userData'));
+    let freedBytes = 0;
+    let removedFiles = 0;
+    let skippedFiles = 0;
+    let lastAt = 0;
+    for (const dir of allProfileRoots()) {
+      const result = engineCaches.sweep(dir);
+      freedBytes += result.freedBytes;
+      removedFiles += result.removedFiles;
+      skippedFiles += result.skippedFiles || 0;
+      lastAt = Math.max(lastAt, result.at || 0);
+    }
     engineCacheStats.runs += 1;
-    engineCacheStats.freedBytes += result.freedBytes;
-    engineCacheStats.removedFiles += result.removedFiles;
-    engineCacheStats.skippedFiles += result.skippedFiles || 0;
-    engineCacheStats.lastAt = result.at;
+    engineCacheStats.freedBytes += freedBytes;
+    engineCacheStats.removedFiles += removedFiles;
+    engineCacheStats.skippedFiles += skippedFiles;
+    engineCacheStats.lastAt = lastAt || Date.now();
     engineCacheStats.error = null;
   } catch (error) {
     engineCacheStats.error = String(error?.message || error).slice(0, 160);
@@ -928,15 +945,20 @@ function sweepEngineCaches() {
 /** The last purge, for the settings row that says so; null until one has run. */
 let lastPurge = null;
 
-/** Every profile root Bop owns: this app space's, and the app spaces beside it. */
+/**
+ * Every profile root Bop owns: this app space's, and the app spaces beside it.
+ *
+ * The registry always lives beside the Main profile — that is APP_SPACE_ROOT, captured before this
+ * process moved `userData` to the active app space. Using `app.getPath('userData')` here listed the
+ * registry of the *active* profile (empty) and hid the other app spaces' caches from the sweep.
+ */
 function allProfileRoots() {
-  const root = app.getPath('userData');
-  const roots = [root];
+  const roots = [APP_SPACE.dir, APP_SPACE_ROOT];
   try {
-    // The other app spaces live beside this profile; see app-spaces.js for the layout.
-    for (const entry of appSpaces.list(root)) roots.push(appSpaces.dirFor(root, entry.id));
+    // The other app spaces live beside the Main profile; see app-spaces.js for the layout.
+    for (const entry of appSpaces.list(APP_SPACE_ROOT)) roots.push(appSpaces.dirFor(APP_SPACE_ROOT, entry.id));
   } catch (_) {}
-  return roots;
+  return [...new Set(roots.map((dir) => path.resolve(dir)))];
 }
 
 /**
@@ -1020,10 +1042,23 @@ function applyLiveLayout() {
   liveGrid.setLayout({ active: visible, cells: liveGeometry.cells });
 }
 
+// Live tile partitions are separate from the space partitions (persist:live-* vs persist:bop-*), so
+// their deny-by-default permission policy is installed once per partition without touching space policy.
+const liveSessionPolicies = new Set();
+
+function ensureLiveSessionPolicy(target, partition) {
+  if (liveSessionPolicies.has(partition)) return;
+  liveSessionPolicies.add(partition);
+  target.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  target.setPermissionCheckHandler(() => false);
+}
+
 function createLiveTileView({ index, type, partition, emit }) {
+  const liveSession = session.fromPartition(partition);
+  ensureLiveSessionPolicy(liveSession, partition);
   const view = new WebContentsView({
     webPreferences: {
-      session: session.fromPartition(partition),
+      session: liveSession,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -1031,6 +1066,12 @@ function createLiveTileView({ index, type, partition, emit }) {
     },
   });
   const contents = view.webContents;
+  // A live page may open a sign-in or external link — hand https targets to the real browser and never
+  // let the tile spawn a child window of its own.
+  contents.setWindowOpenHandler(({ url }) => {
+    if (externalUrl.isHttpsUrl(url)) void openExternal(url);
+    return { action: 'deny' };
+  });
   contents.on('did-finish-load', () => {
     const current = contents.getURL();
     if (!current) return;
@@ -1045,7 +1086,7 @@ function createLiveTileView({ index, type, partition, emit }) {
   });
   shellWindow.contentView.addChildView(view);
   return {
-    load: (target) => { void contents.loadURL(target); },
+    load: (target) => { void contents.loadURL(target).catch(() => {}); },
     reload: () => contents.reload(),
     setMuted: (on) => contents.setAudioMuted(on),
     setBounds: (rect) => view.setBounds(rect),
@@ -1077,12 +1118,17 @@ const vault = new Vault({
   file: path.join(app.getPath('userData'), 'vault.json'),
   seal: async (text) => {
     if (!encryptionAvailable) throw new Error('key-store-unavailable');
-    return String(await safeStorage.encryptStringAsync(text));
+    // The vault file is JSON text, so the sealed bytes travel as base64 rather than String(Buffer).
+    return (await safeStorage.encryptStringAsync(text)).toString('base64');
   },
   open: async (sealed) => {
-    let opened = await safeStorage.decryptStringAsync(sealed);
-    // Same re-key dance the settings use when the key store rotated its key.
-    if (opened.shouldReEncrypt) opened = await safeStorage.decryptStringAsync(sealed);
+    const opened = await safeStorage.decryptStringAsync(Buffer.from(String(sealed), 'base64'));
+    // The key store rotated its key underneath the file: re-encrypt with the new key and hand the
+    // rotated ciphertext back so the vault writes it over the stale one.
+    if (opened.shouldReEncrypt) {
+      const rotated = await safeStorage.encryptStringAsync(opened.result);
+      return { password: opened.result, sealed: rotated.toString('base64') };
+    }
     return opened.result;
   },
 });
@@ -1364,6 +1410,7 @@ function recordStartup(kind, detail) {
 }
 
 function createShellWindow() {
+  if (shellWindow && !shellWindow.isDestroyed()) return shellWindow;
   shellWindow = new BaseWindow({
     width: 1280,
     height: 820,
@@ -1386,6 +1433,7 @@ function createShellWindow() {
     webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   shellWindow.contentView.addChildView(uiView);
+  localWindow.guardLocalRenderer(uiView.webContents, path.join(__dirname, '..', 'renderer'));
   uiView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // The hub's *own* document, and only the first time: a fresh WebContentsView also finishes loading its
   // initial empty document, and a later reload must not move the moment the app reports as "the hub was
@@ -1430,6 +1478,7 @@ function createShellWindow() {
   // to the hub, so the dashboard is shown anyway rather than leaving a running app with no way in.
   if ((!SMOKE && !LIVE_CHECK) && (!LAUNCHED_AT_LOGIN || !(tray || state.bubble))) shellWindow.show();
   if (LIVE_CHECK) shellWindow.show();
+  return shellWindow;
 }
 
 /**
@@ -1768,6 +1817,7 @@ function createBubble() {
   bubbleWindow.setAlwaysOnTop(true, 'floating');
   bubbleWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: prefs.overFullscreen });
   bubbleWindow.setOpacity(prefs.opacity / 100);
+  localWindow.guardLocalRenderer(bubbleWindow.webContents, path.join(__dirname, '..', 'renderer'));
   bubbleWindow.loadFile(path.join(__dirname, '..', 'renderer', 'bubble.html'));
   bubbleWindow.once('ready-to-show', () => {
     // The stored spot comes back exactly as it was left, with the screen edge as the only correction.
@@ -1940,9 +1990,13 @@ function openSpaceMenu() {
   const area = workAreaFor();
   const width = MENU_WIDTH;
   const rows = spaces.enabledSpaces(state);
+  // The menu folds two or more spaces of the same app into one collapsed row, so the preferred height
+  // counts planned rows (a group is one row until expanded), not enabled spaces.
+  const labelOf = (appId) => { const app = spaces.appById(appId); return app ? app.label : appId; };
+  const visibleRows = spaceGroups.plan(rows, labelOf).length;
   // 146 = the card's own chrome (10px margins, 14px padding, header, footer) + 44 per row; the list
   // scrolls, so this is a preferred height rather than a hard one.
-  const height = Math.min(146 + rows.length * 44, Math.max(area.height - BUBBLE_MARGIN * 2, 220));
+  const height = Math.min(146 + visibleRows * 44, Math.max(area.height - BUBBLE_MARGIN * 2, 220));
   // Centred on the display, not hung off the bubble. Measured with a bubble in the top-left corner: the
   // anchored panel was clamped against the left edge and its first word was cut off.
   const placed = docking.centered(area.width, area.height, width, height, BUBBLE_MARGIN);
@@ -1960,6 +2014,7 @@ function openSpaceMenu() {
     },
   });
   menuWindow.setAlwaysOnTop(true, 'floating');
+  localWindow.guardLocalRenderer(menuWindow.webContents, path.join(__dirname, '..', 'renderer'));
   menuWindow.loadFile(path.join(__dirname, '..', 'renderer', 'menu.html'));
   menuWindow.once('ready-to-show', () => menuWindow && menuWindow.show());
   menuWindow.on('blur', () => { if (menuWindow) { menuWindow.close(); menuWindow = null; } });
@@ -2024,6 +2079,7 @@ function showReminder(alert) {
     });
     reminderWindow.setAlwaysOnTop(true, 'floating');
     reminderWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: bubblePrefs().overFullscreen });
+    localWindow.guardLocalRenderer(reminderWindow.webContents, path.join(__dirname, '..', 'renderer'));
     reminderWindow.loadFile(path.join(__dirname, '..', 'renderer', 'alert.html'));
     reminderLoaded = false;
     reminderWindow.webContents.on('did-finish-load', () => { reminderLoaded = true; deliverReminder(); });
@@ -2366,7 +2422,7 @@ function snapshot() {
     apps: spaces.APPS.map((app) => ({ ...app, accent: spaces.hexColor(app.id) })),
     // Which parallel app space this instance is. `spaces` is the launcher's registry (ids, names,
     // directories) and never touches account data; `currentId` is this process' whole profile.
-    appSpaces: appSpaces.describe(APP_SPACE_ROOT, APP_SPACE.id),
+    appSpaces: appSpaces.describe(APP_SPACE_ROOT, APP_SPACE.id, { requestedMissing: APP_SPACE.requestedMissing }),
     versions: {
       app: app.getVersion(),
       electron: process.versions.electron,
@@ -2433,7 +2489,7 @@ async function syncNotesWithPair(generation) {
     if (generation !== notesSyncGeneration || !state.notesEnabled) return;
     const all = notesWithTombstones(state.noteTombstones || [], notesSync.mergeNotesIncludingDeleted(state.notes, result));
     const merged = all.filter((note) => note.deletedAt <= 0);
-    const acknowledged = result.some((note) => dirtyBefore && localNotes.some((local) => local.id === note.id));
+    const acknowledged = notesSync.localChangesAcknowledged({ dirtyBefore, localNotes, result });
     const previousNotes = state.notes;
     const previousTombstones = state.noteTombstones || [];
     const previousDirty = state.notesDirty;
@@ -2507,6 +2563,7 @@ function openNotesWindow() {
     webPreferences: { preload: path.join(__dirname, 'notes-preload.js'), contextIsolation: true,
       nodeIntegration: false, sandbox: true, additionalArguments: [`--bop-theme=${resolveTheme()}`] },
   });
+  localWindow.guardLocalRenderer(notesWindow.webContents, path.join(__dirname, '..', 'renderer'));
   notesWindow.loadFile(path.join(__dirname, '..', 'renderer', 'notes.html'));
   notesWindow.on('closed', () => { notesWindow = null; });
 }
@@ -2648,7 +2705,12 @@ function registerIpc() {
   });
   ipcMain.handle('bop:app-space-delete', (_event, id) => {
     if (SMOKE || LIVE_CHECK) return { ok: false, error: 'Not available here.' };
-    const result = appSpaces.remove(APP_SPACE_ROOT, id, APP_SPACE.id);
+    let result;
+    try {
+      result = appSpaces.remove(APP_SPACE_ROOT, id, APP_SPACE.id);
+    } catch (failure) {
+      result = { ok: false, error: `The app space could not be deleted (${failure && failure.message ? failure.message : failure}).` };
+    }
     broadcast();
     return result.ok ? { ok: true, appSpaces: appSpaces.describe(APP_SPACE_ROOT, APP_SPACE.id) } : result;
   });
@@ -3050,7 +3112,7 @@ function setBubbleRunning(on) {
  * "open it and hide it again" pair the tray exists for.
  */
 function toggleDashboard() {
-  if (!shellWindow) { createShellWindow(); return; }
+  if (!shellWindow || shellWindow.isDestroyed()) { createShellWindow(); return; }
   if (shellWindow.isVisible() && shellWindow.isFocused()) {
     shellWindow.hide();
     saveSettings();
@@ -3832,9 +3894,15 @@ async function smokeRun() {
       const menuOffCentre = Math.abs(menuBounds.x + menuBounds.width / 2 - (area.x + area.width / 2));
       record('bubble-menu-centred', JSON.stringify({ bounds: menuBounds, offCentre: menuOffCentre, theme: await menuWindow.webContents.executeJavaScript('document.documentElement.dataset.theme') }));
       if (menuOffCentre > 1) throw new Error(`the space menu is not centred on the display: ${JSON.stringify(menuBounds)}`);
+      // The menu folds spaces of the same app into collapsed group rows (two or more). Expand every
+      // group first, then collect the space rows: all enabled spaces must be there, with B's badge.
+      const toggles = await menuWindow.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[data-toggle]')).map(button => button.dataset.toggle)`);
+      if (toggles.length) await menuWindow.webContents.executeJavaScript(`for (const button of Array.from(document.querySelectorAll('[data-toggle]'))) button.click(); true`);
+      await new Promise((resolve) => setTimeout(resolve, 300));
       const rows = await menuWindow.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[data-open]')).map(button => ({ id: button.dataset.open, badge: button.querySelector('.badge')?.textContent || null }))`);
-      record('bubble-menu-initial', JSON.stringify(rows));
-      if (rows.length !== state.slots.length || rows.find(row => row.id === 'B')?.badge !== '1') throw new Error('bubble menu is missing spaces or account B unread count');
+      record('bubble-menu-initial', JSON.stringify({ toggles, rows }));
+      const expectedRows = spaces.enabledSpaces(state).length;
+      if (rows.length !== expectedRows || rows.find(row => row.id === 'B')?.badge !== '1') throw new Error(`bubble menu is missing spaces or account B unread count (got ${rows.length}, expected ${expectedRows})`);
       await menuWindow.webContents.executeJavaScript(`document.querySelector('[data-open="B"]').click(); true`);
       await new Promise(resolve => setTimeout(resolve, 200));
       if (openSpaceId !== 'B') throw new Error('bubble menu did not open account B');
@@ -4113,6 +4181,9 @@ async function smokeRun() {
       //     because the tracks nothing landed in were still reserved. `auto-fit` collapses them, so this
       //     measures the cards at two window sizes and the row against the grid it lives in.
       await uiView.webContents.executeJavaScript(`document.querySelector('button[data-page="spaces"]').click(); true`, true);
+      // Two or more spaces of one app fold into a collapsed list row, so unfold every list before
+      // measuring the card grids inside them.
+      await uiView.webContents.executeJavaScript(`(() => { const seen = new Set(); for (const button of Array.from(document.querySelectorAll('[data-list-toggle]'))) { const appId = button.dataset.listToggle; if (seen.has(appId)) continue; seen.add(appId); if (button.getAttribute('aria-expanded') !== 'true') button.click(); } return true; })()`, true);
       const measureGrids = async () => {
         await new Promise((resolve) => setTimeout(resolve, 500));
         return uiView.webContents.executeJavaScript(`[...document.querySelectorAll('.grid')].map((grid) => {
@@ -4205,6 +4276,12 @@ if (singleInstance) app.whenReady().then(async () => {
   createShellWindow();
   if (state.bubble) createBubble();
   createTray();
+  startupComplete = true;
+  if (pendingSecondInstance) {
+    pendingSecondInstance = false;
+    if (!shellWindow || shellWindow.isDestroyed()) createShellWindow();
+    showDashboard(openSpaceId);
+  }
   if (!SMOKE || LIVE_CHECK) restoreRememberedSpaces();
 
   if (SMOKE) {
@@ -4276,7 +4353,7 @@ if (singleInstance) app.whenReady().then(async () => {
     await startNotesServer(notesSyncGeneration);
     scheduleNotesSync(0);
   }
-  app.on('activate', () => { if (!shellWindow) createShellWindow(); });
+  app.on('activate', () => { if (!shellWindow || shellWindow.isDestroyed()) createShellWindow(); });
 });
 
 let quitAfterFlush = false;

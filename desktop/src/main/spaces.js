@@ -521,6 +521,32 @@ function setBubblePref(state, patch) {
   return { ...state, bubblePrefs: normalizeBubblePrefs({ ...(state.bubblePrefs || {}), ...patch }) };
 }
 
+/**
+ * The saved multi-live grid: up to four slots, each either null or `{ type, url, label, muted }` —
+ * exactly what [live-grid]'s `persist` writes. A hand-edited or stale entry is dropped rather than
+ * trusted, and the list is always four long so index-based restore is stable.
+ */
+function normalizeLiveSlots(raw) {
+  const livePlatform = require('./live-platform.js');
+  const list = Array.isArray(raw) ? raw.slice(0, 4) : [];
+  return [0, 1, 2, 3].map((index) => {
+    const slot = list[index];
+    if (!slot || typeof slot !== 'object' || typeof slot.url !== 'string') return null;
+    const url = slot.url.trim().slice(0, 1000);
+    if (!url) return null;
+    let parsed;
+    try { parsed = new URL(url); } catch (_) { return null; }
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    const type = Object.values(livePlatform.TYPES).includes(slot.type) ? slot.type : livePlatform.detect(url) || livePlatform.TYPES.WEB;
+    return {
+      type,
+      url,
+      label: typeof slot.label === 'string' ? slot.label.trim().slice(0, 120) : '',
+      muted: slot.muted !== false,
+    };
+  });
+}
+
 function defaultState() {
   return {
     version: STATE_VERSION,
@@ -557,6 +583,7 @@ function defaultState() {
     notesToken: '',
     notes: [],
     noteTombstones: [],
+    liveSlots: normalizeLiveSlots([]),
   };
 }
 
@@ -902,6 +929,7 @@ function normalize(raw) {
     notesToken: typeof raw.notesToken === 'string' && /^[a-f0-9]{64}$/i.test(raw.notesToken) ? raw.notesToken : '',
     notes: allNotes.filter((note) => note.deletedAt <= 0),
     noteTombstones: allNotes.filter((note) => note.deletedAt > 0),
+    liveSlots: normalizeLiveSlots(raw.liveSlots),
   };
 }
 
@@ -966,6 +994,7 @@ module.exports = {
   nearestBubbleSize,
   setBubblePref,
   defaultState,
+  normalizeLiveSlots,
   DEFAULT_LIVE_LIMIT,
   LIVE_LIMIT_VERSION,
   LIVE_LIMITS,

@@ -23,8 +23,12 @@ const VAULT_VERSION = 1;
 class Vault {
   /**
    * @param {{file: string, seal: (text: string) => Promise<string>|string,
-   *   open: (sealed: string) => Promise<string>|string, now?: () => number}} deps
+   *   open: (sealed: string) => Promise<string|{password: string, sealed: string}>|string|{password: string, sealed: string},
+   *   now?: () => number}} deps
    *   `seal`/`open` come from the caller so the whole store is unit-testable with a fake cipher.
+   *   `seal` returns the sealed ciphertext as a string (base64 in the app); `open` returns the plain
+   *   password, or `{ password, sealed }` when the OS key store rotated its key and the caller
+   *   re-encrypted the password — the rotated ciphertext is then written back to the vault file.
    */
   constructor({ file, seal, open, now } = {}) {
     if (!file || !seal || !open) throw new Error('Vault needs a file, a seal and an open.');
@@ -102,7 +106,18 @@ class Vault {
     const entries = await this.load();
     const entry = entries.find((item) => item.id === id);
     if (!entry) return { error: 'No such account.' };
-    return { password: await this.open(entry.sealedPassword) };
+    const opened = await this.open(entry.sealedPassword);
+    if (opened && typeof opened === 'object') {
+      // The key store rotated its key underneath the file: keep the re-encrypted ciphertext so the next
+      // reveal (and the next launch) uses the new key instead of the stale one.
+      if (typeof opened.password !== 'string') return { error: 'No such account.' };
+      if (typeof opened.sealed === 'string' && opened.sealed) {
+        entry.sealedPassword = opened.sealed;
+        await this.save();
+      }
+      return { password: opened.password };
+    }
+    return { password: opened };
   }
 
   async remove(id) {

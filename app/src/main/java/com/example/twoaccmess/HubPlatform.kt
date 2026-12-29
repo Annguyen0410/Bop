@@ -41,24 +41,6 @@ object HubPlatform {
         } catch (_: SecurityException) { emptyList() }
     }
 
-    fun openInbox(activity: Activity, id: AccountId): String? {
-        val binding = HubRepository.state.value.account(id)
-        val serial = binding.profileSerial ?: return "Bind this account to a Messenger installation first."
-        val launcher = activity.getSystemService(LauncherApps::class.java)
-        val users = activity.getSystemService(UserManager::class.java)
-        return try {
-            val user = (if (Build.VERSION.SDK_INT >= 26) launcher.profiles else users.userProfiles).singleOrNull { users.getSerialNumberForUser(it) == serial }
-                ?: return "That profile is no longer accessible. Rebind the account."
-            if (users.isQuietModeEnabled(user) || !users.isUserUnlocked(user)) return "Unlock or turn on the selected profile first."
-            val target = launcher.getActivityList(MESSENGER_PACKAGE, user).firstOrNull()
-                ?: return "Messenger is unavailable in this profile."
-            launcher.startMainActivity(target.componentName, user, null, null)
-            null
-        } catch (_: SecurityException) { "Android or profile policy blocked this launch. No other account was opened." }
-        catch (_: android.content.ActivityNotFoundException) { "Messenger's launcher is unavailable. Refresh the binding." }
-        catch (_: IllegalStateException) { "The selected profile is unavailable." }
-    }
-
     fun openAlert(activity: Activity, key: AlertKey): String? {
         val route = HubNotificationListener.route(key)
             ?: return "This notification action expired. Open the account's app instead."
@@ -101,17 +83,12 @@ object HubPlatform {
     } catch (_: Throwable) { true }
 
     /**
-     * Prefer the one-tap exemption dialog; fall back to the optimiser list on builds that only expose
-     * that screen, so the repair action always lands somewhere useful.
-     *
-     * Deliberately a user-initiated button: the permission is declared because notifications are the
-     * whole point of the hub, and a phone that pauses Bop silently stops alerting. Play policy treats
-     * this permission as reviewable, so the direct dialog is only ever opened after the user taps Fix.
+     * Opens the system's battery-optimisation list. The app deliberately does not declare
+     * REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (a Play-policy restricted permission) and never shows the
+     * one-tap exemption dialog; the user picks Bop from the list instead. Still only ever opened after
+     * the user taps Fix on the reliability card.
      */
-    fun batterySettings(context: Context): Intent =
-        if (context.checkSelfPermission(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) == PackageManager.PERMISSION_GRANTED)
-            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri())
-        else Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    fun batterySettings(context: Context): Intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 
     fun listenerSettings() = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
 

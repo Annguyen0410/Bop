@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to Bop are documented here. Releases are published on
+[GitHub](https://github.com/Annguyen0410/Bop/releases).
+
+## [2.6.0] — 2026-12-28
+
+Reliability, security and cleanup release across Android, desktop and the website.
+
+### Android
+
+- Declared `VaultActivity` in the manifest; fixed vault encryption (Keystore-generated IV), pure-Kotlin
+  Base64 for API 24 compatibility, atomic vault saves, and error reporting in the vault UI.
+- Fixed `:live` multi-live routing: every web source type (TikTok, YouTube, Facebook, generic web page)
+  now opens in an in-tile WebView; only HLS/DASH uses Media3 ExoPlayer. Removed hardcoded TikTok labels,
+  fixed generic-tile login URL/reload, slot lookup and reload behaviour; resolved Media3 opt-in and
+  warning issues.
+- Fixed maximum-length app-space slug collisions and deletion ordering.
+- Restricted WebView popups to the space's host allowlist.
+- Isolated notification-listener event failures with crash logging.
+- Tightened unread-title parsing and removed `*` markers.
+- Removed Play-restricted `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`; battery guidance opens system settings.
+- Removed dead code and added regression tests (1049 app + 57 live tests; lint 0 errors).
+
+### Desktop
+
+- Vault stores base64 `safeStorage` ciphertext and persists re-encryption on OS key rotation.
+- Added local renderer navigation guards to all preload windows; locked down live panes (permission
+  deny-by-default, external HTTPS links open in system browser).
+- Removed all inline styles so the renderer runs under a strict CSP; added CSS classes and CSSOM accent
+  painting.
+- Fixed slug loop, app-space deletion ordering, saved live-slot persistence, notes-sync idle loop and
+  startup cleanup, `describe()` metadata, startup single-instance race, and cache sweep across app spaces.
+- Improved alert labels and grouped bubble-menu sizing; removed dead preload APIs, CSS and strings.
+- Tests: 1318 passing; functional smoke, monitor smoke and perf pins green.
+
+### Website
+
+- Updated downloads, metadata and copy for 2.6.0; corrected license and Android signing information.
+
+## [2.5.0] — 2026-12-02
+
+- Android: merged LiveQuad multi-live grid as the `:live` module (TikTok, YouTube, Facebook, generic web
+  pages and HLS/DASH) and added the Android Keystore-sealed email password vault.
+- Desktop: four-pane multi-live grid and `safeStorage`-sealed email password vault; bilingual English /
+  Vietnamese interface.
+- Android: 28-service catalog expanded later to 34 entries; desktop `safeStorage` vault and live grid.
+
+## [0.3.0] — 2026-11
+
+- New monitoring engine, sandboxed space panes and validated external navigation.
+- First merged Android build with mail spaces and the VIP bubble badge; multi-live grid and vault followed
+  in 2.5.0.
+
+## Earlier
+
+- 0.2.8 — mail spaces and the VIP bubble badge.
+- 0.2.x — portable packaging, cache budget, startup ordering and reliability fixes.
