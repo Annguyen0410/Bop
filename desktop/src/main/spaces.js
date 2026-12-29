@@ -584,6 +584,7 @@ function defaultState() {
     notes: [],
     noteTombstones: [],
     liveSlots: normalizeLiveSlots([]),
+    updateNotified: '', // The last release version whose on-screen update card was already shown.
   };
 }
 
@@ -930,6 +931,8 @@ function normalize(raw) {
     notes: allNotes.filter((note) => note.deletedAt <= 0),
     noteTombstones: allNotes.filter((note) => note.deletedAt > 0),
     liveSlots: normalizeLiveSlots(raw.liveSlots),
+    updateNotified: typeof raw.updateNotified === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(raw.updateNotified.trim())
+      ? raw.updateNotified.trim() : '',
   };
 }
 

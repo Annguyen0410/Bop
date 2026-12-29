@@ -82,6 +82,31 @@ function parseRelease(json, currentVersion) {
   return { version, url: parsed.toString(), notes: typeof json.body === 'string' ? json.body.slice(0, 2000) : '' };
 }
 
+/**
+ * Whether a newer release still deserves its on-screen card. The card is announced once per release
+ * version: dismissing it, letting it expire, or restarting the old build must not bring it back every
+ * six hours, while Settings and the tray tooltip keep telling the truth until the app is updated.
+ */
+function shouldAnnounce(release, notifiedVersion) {
+  if (!release || typeof release !== 'object' || !release.version || !release.url) return false;
+  return release.version !== String(notifiedVersion || '').trim();
+}
+
+/**
+ * A newer build launched while an older copy is still in the tray (the ordinary result of installing an
+ * update and opening it without quitting first). Returns the executable to hand over to, or null for a
+ * same-version launch or a missing / unexpected path. The caller still verifies the file exists.
+ */
+function handoffExecutable(data, currentVersion) {
+  if (!data || typeof data !== 'object') return null;
+  const version = typeof data.version === 'string' ? data.version.trim() : '';
+  const executable = typeof data.execPath === 'string' ? data.execPath.trim() : '';
+  if (!isNewer(version, currentVersion)) return null;
+  const base = executable.split(/[\\/]/).pop() || '';
+  if (!/^Bop[^\\/]*\.exe$/i.test(base)) return null;
+  return executable;
+}
+
 function fetchLatestRelease() {
   return new Promise((resolve, reject) => {
     const request = https.get(FEED_URL, {
@@ -104,4 +129,4 @@ function fetchLatestRelease() {
   });
 }
 
-module.exports = { REPO, FEED_URL, CHECK_EVERY_MS, updatePlan, isNewer, parseRelease, fetchLatestRelease };
+module.exports = { REPO, FEED_URL, CHECK_EVERY_MS, updatePlan, isNewer, parseRelease, shouldAnnounce, handoffExecutable, fetchLatestRelease };

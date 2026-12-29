@@ -40,6 +40,29 @@ test('the page is pinned to the project\'s own GitHub — the feed is input', ()
   assert.strictEqual(updates.parseRelease('not an object', current), null);
 });
 
+test('an update is announced once per release version', () => {
+  const release = { version: '0.4.0', url: 'https://github.com/Annguyen0410/Bop/releases/tag/v0.4.0' };
+  assert.strictEqual(updates.shouldAnnounce(release, ''), true);
+  assert.strictEqual(updates.shouldAnnounce(release, '0.3.0'), true, 'a newer release replaces the old note');
+  assert.strictEqual(updates.shouldAnnounce(release, '0.4.0'), false, 'the same release is not announced twice');
+  assert.strictEqual(updates.shouldAnnounce(null, ''), false);
+  assert.strictEqual(updates.shouldAnnounce({ version: '0.4.0', url: '' }, ''), false);
+});
+
+test('a newer build launched over an older running copy hands over only to a real Bop executable', () => {
+  assert.strictEqual(updates.handoffExecutable({ version: '0.4.0', execPath: 'C:\\Apps\\Bop.exe' }, '0.3.0'),
+    'C:\\Apps\\Bop.exe');
+  assert.strictEqual(updates.handoffExecutable({ version: '0.4.0', execPath: 'D:\\dl\\Bop-0.4.0-portable.exe' }, '0.3.0'),
+    'D:\\dl\\Bop-0.4.0-portable.exe');
+  assert.strictEqual(updates.handoffExecutable({ version: '0.3.0', execPath: 'C:\\Apps\\Bop.exe' }, '0.3.0'), null,
+    'clicking the same build focuses the running hub');
+  assert.strictEqual(updates.handoffExecutable({ version: '0.2.9', execPath: 'C:\\Apps\\Bop.exe' }, '0.3.0'), null);
+  assert.strictEqual(updates.handoffExecutable({ version: '0.4.0', execPath: 'C:\\Apps\\other.exe' }, '0.3.0'), null);
+  assert.strictEqual(updates.handoffExecutable({ version: '0.4.0', execPath: 'C:\\Apps\\Bop.exe --flag' }, '0.3.0'), null);
+  assert.strictEqual(updates.handoffExecutable({ version: '0.4.0' }, '0.3.0'), null);
+  assert.strictEqual(updates.handoffExecutable(null, '0.3.0'), null);
+});
+
 test('a development build never checks for anything, and nothing applies until the build is signed', () => {
   assert.deepStrictEqual(updates.updatePlan({ packaged: false }), { mode: 'dev', applies: false });
   assert.deepStrictEqual(updates.updatePlan({ packaged: true }), { mode: 'link', applies: false, portable: false });

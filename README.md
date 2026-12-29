@@ -31,6 +31,7 @@ Bop keeps Messenger in space A, Facebook in space B, a work board you are watchi
 ## Contents
 
 - [Download](#download)
+- [What's new in 2.6.1](#whats-new-in-261)
 - [What's new in 2.6.0](#whats-new-in-260)
 - [Features](#features)
 - [Install and first run](#install-and-first-run)
@@ -45,14 +46,14 @@ Bop keeps Messenger in space A, Facebook in space B, a work board you are watchi
 
 ## Download
 
-All files below are assets of release **[v2.6.0](https://github.com/Annguyen0410/Bop/releases/tag/v2.6.0)**.
+All files below are assets of release **[v2.6.1](https://github.com/Annguyen0410/Bop/releases/tag/v2.6.1)**.
 
 | Platform | File | Size | Notes |
 | --- | --- | --- | --- |
-| **Windows 10/11 x64** — portable | [`Bop-2.6.0-portable.exe`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.0/Bop-2.6.0-portable.exe) | 138.8 MB | One self-contained file. Run it from anywhere; spaces and logins live in `%APPDATA%\Bop`. |
-| **Windows 10/11 x64** — installer | [`Bop-2.6.0-setup.exe`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.0/Bop-2.6.0-setup.exe) | 98.9 MB | Per-user installer with a Start-menu shortcut. Uninstall from Settings → Apps. |
-| **Android 7.0+** — in-place update | [`Bop-2.6.0-update.apk`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.0/Bop-2.6.0-update.apk) | 2.25 MB | Application ID `com.example.twoaccmess`, debug-key signature, `versionCode` 15. Upgrades an existing Bop install in place and keeps its sessions and spaces. |
-| **Android 7.0+** — store build | [`Bop-2.6.0-store.apk`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.0/Bop-2.6.0-store.apk) | 2.25 MB | Application ID `com.twoaccmess.hub`, signed with the release key. A separate app by design — fresh install, cannot overwrite the update build. |
+| **Windows 10/11 x64** — portable | [`Bop-2.6.1-portable.exe`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.1/Bop-2.6.1-portable.exe) | 138.8 MB | One self-contained file. Run it from anywhere; spaces and logins live in `%APPDATA%\Bop`. |
+| **Windows 10/11 x64** — installer | [`Bop-2.6.1-setup.exe`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.1/Bop-2.6.1-setup.exe) | 98.9 MB | Per-user installer with a Start-menu shortcut. Uninstall from Settings → Apps. |
+| **Android 7.0+** — in-place update | [`Bop-2.6.1-update.apk`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.1/Bop-2.6.1-update.apk) | 2.25 MB | Application ID `com.example.twoaccmess`, debug-key signature, `versionCode` 16. Upgrades an existing Bop install in place and keeps its sessions and spaces. |
+| **Android 7.0+** — store build | [`Bop-2.6.1-store.apk`](https://github.com/Annguyen0410/Bop/releases/download/v2.6.1/Bop-2.6.1-store.apk) | 2.25 MB | Application ID `com.twoaccmess.hub`, signed with the release key. A separate app by design — fresh install, cannot overwrite the update build. |
 
 ### Checksums
 
@@ -60,20 +61,31 @@ Verify your download before running it:
 
 | File | SHA-256 |
 | --- | --- |
-| `Bop-2.6.0-portable.exe` | `0d2899c7b9f92388c96656cc8800b77a67c2e192242baf266c7ff2556c1a1271` |
-| `Bop-2.6.0-setup.exe` | `df5f9373e16211683f92c90c2384cf7cb5cb731ed3482faf669a61406ac8b0b4` |
-| `Bop-2.6.0-store.apk` | `34fc97f44225da212e791eeab7f7c9f35620dd1e7c8332c7a54254921408264d` |
-| `Bop-2.6.0-update.apk` | `d4e579d199c13567655d51d0336b861e77d6e7c1c37ff3eddaf21a51a9427c31` |
+| `Bop-2.6.1-portable.exe` | `1cf11d7663a0f222d34eba7b5477ca3d9440b6ae40c784dc68f2a2bb7e70e08c` |
+| `Bop-2.6.1-setup.exe` | `0297bc3e510741ecd3c1fad37c1084d135859774b551ffe7bf67c66d9fd4e1ed` |
+| `Bop-2.6.1-store.apk` | `1086c74ccf84da85ab6de239c4ade2b72aeec61d5c27cff6268dc941ff96912c` |
+| `Bop-2.6.1-update.apk` | `3945e9ea15f7da403cc7ba0fc3b24d209efbc6a76d052d83c7cbfb62ae6e1ac3` |
 
 ```powershell
-Get-FileHash .\Bop-2.6.0-portable.exe -Algorithm SHA256
+Get-FileHash .\Bop-2.6.1-portable.exe -Algorithm SHA256
 ```
 
 **Windows first-run warning.** Both desktop builds are unsigned, so SmartScreen may show *"Windows protected your PC"*. Choose **More info → Run anyway**, or sign the build with your own code-signing certificate (see [`docs/proposal-update-signing.md`](docs/proposal-update-signing.md)).
 
-**Android signing.** `Bop-2.6.0-update.apk` is signed with the same debug certificate (`SHA-1 DF:CF:4E:07:…`) and application ID as earlier sideloaded Bop builds, so Android accepts it as an in-place update. `Bop-2.6.0-store.apk` is signed with the release key (`CN=An Nguyen, OU=Bop`) under `com.twoaccmess.hub`; Android treats it as a separate app, so it cannot update the debug-ID install.
+**Android signing.** `Bop-2.6.1-update.apk` is signed with the same debug certificate (`SHA-1 DF:CF:4E:07:…`) and application ID as earlier sideloaded Bop builds, so Android accepts it as an in-place update. `Bop-2.6.1-store.apk` is signed with the release key (`CN=An Nguyen, OU=Bop`) under `com.twoaccmess.hub`; Android treats it as a separate app, so it cannot update the debug-ID install.
 
 Bop is an independent project. It is not affiliated with, endorsed by, or shipped by any of the services it can sign into.
+
+## What's new in 2.6.1
+
+Version **2.6.1** fixes the desktop update notice that could keep showing after installing an update.
+
+- **No repeated update card.** The "new version ready" card is announced once per release version. Hiding it, letting it time out, or restarting the old build no longer brings it back every six hours; Settings → Updates and the tray tooltip keep reporting the available update until the running version is actually current.
+- **The update card dismisses itself.** It no longer stays on screen forever — it auto-hides after the same nine seconds as other reminder cards.
+- **Stale notices clear automatically.** When a check finds the running build is already the latest release, the update state and any leftover update card are removed.
+- **Opening the new build replaces the old one.** If an older copy is still sitting in the tray when the newer executable is launched (typical after installing or starting a new portable file without quitting first), the older process now hands over to the new executable and exits instead of swallowing the launch through single-instance and continuing to report the old version.
+- **Correct Settings status from launch.** Packaged builds no longer show "Development build" in Settings → Updates for the first 30 seconds before the first check completes.
+- Android downloads are rebuilt as **2.6.1** (`versionCode` 16) with no behavioural changes beyond the version bump.
 
 ## What's new in 2.6.0
 
@@ -168,7 +180,7 @@ Store email passwords in the hub:
 
 ### Windows
 
-1. Download `Bop-2.6.0-setup.exe` (or the portable EXE) and verify its SHA-256 checksum above.
+1. Download `Bop-2.6.1-setup.exe` (or the portable EXE) and verify its SHA-256 checksum above.
 2. Run it; on SmartScreen choose **More info → Run anyway**.
 3. The hub opens and the bubble appears in a corner. Closing the hub hides it to the tray and keeps monitoring; **Quit** from the tray menu stops it.
 4. **＋ New space** → pick a social account, AI account, task panel or *Any other site*, then open it and sign in. Each space keeps its own session.
@@ -178,13 +190,13 @@ Requires Windows 10/11 x64 (Node.js 22+ only if building from source).
 
 ### Android
 
-1. Download `Bop-2.6.0-update.apk` to upgrade a copy that already has Bop installed (same `com.example.twoaccmess` ID and debug signature), or `Bop-2.6.0-store.apk` for a fresh install under `com.twoaccmess.hub`.
+1. Download `Bop-2.6.1-update.apk` to upgrade a copy that already has Bop installed (same `com.example.twoaccmess` ID and debug signature), or `Bop-2.6.1-store.apk` for a fresh install under `com.twoaccmess.hub`.
 2. Allow installation from the file manager/browser when Android asks.
 3. Add a space per account, grant **Notification access** to Bop, and optionally enable the floating bubble overlay.
 4. **Settings → Runs on every phone** checks and repairs the background permissions your phone brand may block (battery optimization, auto-start, notification access).
 5. For multi-live, open **Đa Live**, paste a live/share URL (or choose HLS/DASH and enter the stream URL), and press Start.
 
-**Updating from 2.5.0:** install `Bop-2.6.0-update.apk` over the existing app — never uninstall first, because uninstalling erases the app's web sessions, spaces and vault. Android's package manager must offer **Update**, not **Install**; both check the application ID and signing certificate. The store ID build (`com.twoaccmess.hub`) is a separate app and never carries sessions across from the debug ID.
+**Updating from 2.6.0 or older:** install `Bop-2.6.1-update.apk` over the existing app — never uninstall first, because uninstalling erases the app's web sessions, spaces and vault. Android's package manager must offer **Update**, not **Install**; both check the application ID and signing certificate. The store ID build (`com.twoaccmess.hub`) is a separate app and never carries sessions across from the debug ID.
 
 ## Build from source
 
@@ -232,7 +244,7 @@ Release builds ignore hidden verification flags; the harness is not shipped in p
 zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
 apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android \
   --ks-key-alias androiddebugkey --key-pass pass:android \
-  --out Bop-2.6.0-update.apk aligned.apk
+  --out Bop-2.6.1-update.apk aligned.apk
 ```
 
 The Android build ships **English only** on purpose (`localeFilters`), dropping library translations.
@@ -264,15 +276,15 @@ The site deploys automatically to GitHub Pages from `main` via [`.github/workflo
 
 ## Verification
 
-Results on the 2.6.0 tree:
+Results on the 2.6.1 tree:
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Android unit tests | `./gradlew :app:testDebugUnitTest :live:testDebugUnitTest` | **1106 passed** (1049 app + 57 live), 0 failures |
 | Android lint | `./gradlew :app:lintDebug :live:lintDebug` | **0 errors** |
 | Android builds | `./gradlew :app:assembleDebug :app:assembleRelease` | Debug APK and shrunk signed release APK built; R8/lintVital passed |
-| Android APK identity | `apksigner verify --print-certs`, `aapt2 dump badging` | Store: `com.twoaccmess.hub`, versionCode 15, release cert `CN=An Nguyen, OU=Bop`; Update: `com.example.twoaccmess`, versionCode 15, debug cert SHA-1 `dfcf4e07…` |
-| Desktop unit/integration tests | `cd desktop && npm test` | **1318 passed**, 0 failures |
+| Android APK identity | `apksigner verify --print-certs`, `aapt2 dump badging` | Store: `com.twoaccmess.hub`, versionCode 16, release cert `CN=An Nguyen, OU=Bop`; Update: `com.example.twoaccmess`, versionCode 16, debug cert SHA-1 `dfcf4e07…` |
+| Desktop unit/integration tests | `cd desktop && npm test` | **1321 passed**, 0 failures (includes update-notice dedupe, expiry, handoff and stored-state tests) |
 | Desktop functional smoke | `npm run smoke` | **SMOKE OK** (real Electron UI, bubble, panes, spaces, dashboard) |
 | Desktop monitor smoke | `npx electron . --bop-monitor-smoke` | All checks passed, exit 0 |
 | Desktop performance pins | `node tools/perf-regression.js` | **6 pins hold** |

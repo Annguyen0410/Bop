@@ -21,11 +21,14 @@ test('only reminders the user asked for pop up', () => {
   assert.strictEqual(popup.popsUp(null), false);
 });
 
-test('the update notice is the one card that never times out', () => {
-  assert.strictEqual(popup.sticky(alert('update', 'update:2.5.1')), true);
-  // Every other card keeps the ordinary life; the update notice must stay until the user acts.
-  assert.strictEqual(popup.sticky(alert('web', 'web:t1')), false);
-  assert.strictEqual(popup.sticky(null), false);
+test('every card, including the update notice, expires on the ordinary timer', () => {
+  // The update card used to stay on screen forever; now it behaves like every other reminder and
+  // disappears on its own, while Settings and the tray tooltip keep the update visible.
+  const update = alert('update', 'update:2.5.1');
+  const queue = popup.arrive(popup.empty(), update, NOW);
+  assert.strictEqual(popup.expired(queue, NOW + popup.POPUP_MS - 1), false);
+  assert.strictEqual(popup.expired(queue, NOW + popup.POPUP_MS), true);
+  assert.strictEqual(popup.expired(popup.arrive(popup.empty(), alert('web', 'web:t1'), NOW), NOW + popup.POPUP_MS), true);
 });
 
 test('a newer alert takes the card over and counts the ones it replaced', () => {

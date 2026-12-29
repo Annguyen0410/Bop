@@ -32,15 +32,6 @@ function popsUp(alert) {
   return !!alert && KINDS.includes(alert.kind);
 }
 
-/**
- * The update card is the one reminder that never times out: it stays until the user opens the download
- * page or hides it. The notice is deliberately forced — a nine-second card the user can miss is exactly
- * the silent Settings row this replaced. Every other card keeps the ordinary [POPUP_MS] life.
- */
-function sticky(alert) {
-  return !!alert && alert.kind === 'update';
-}
-
 function empty() {
   return { current: null, at: 0, count: 0 };
 }
@@ -106,4 +97,4 @@ function spot(workArea, size, bubble = null, margin = MARGIN) {
   return { x: Math.round(x), y: Math.round(y) };
 }
 
-module.exports = { POPUP_MS, MARGIN, KINDS, popsUp, sticky, empty, arrive, dismiss, expired, alertKey, card, spot };
+module.exports = { POPUP_MS, MARGIN, KINDS, popsUp, empty, arrive, dismiss, expired, alertKey, card, spot };

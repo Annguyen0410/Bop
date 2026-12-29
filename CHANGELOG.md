@@ -3,6 +3,23 @@
 All notable changes to Bop are documented here. Releases are published on
 [GitHub](https://github.com/Annguyen0410/Bop/releases).
 
+## [2.6.1] — 2026-12-28
+
+Desktop update-notice bug-fix release.
+
+- The update card is announced once per release version and auto-dismisses after the normal reminder
+  window; it no longer stays on screen forever or reappears every six hours after being hidden or
+  after restarting the old build. Settings → Updates and the tray tooltip keep showing the available
+  update until the running version is current.
+- When a check finds the running build is already the latest release, stale update state and a leftover
+  update card are cleared.
+- Launching a newer Bop executable while an older copy is still running in the tray now hands over:
+  the older process flushes settings, releases the single-instance lock, starts the new executable and
+  exits, instead of swallowing the launch and continuing to report the old version.
+- Packaged builds show the correct Updates status from launch rather than "Development build" for the
+  first 30 seconds.
+- Android APKs rebuilt as 2.6.1 (`versionCode` 16) with no functional changes beyond the version bump.
+
 ## [2.6.0] — 2026-12-28
 
 Reliability, security and cleanup release across Android, desktop and the website.

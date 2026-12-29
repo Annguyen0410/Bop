@@ -444,7 +444,7 @@ Object.assign(VI, {
   // --- multi-live grid ("Đa Live") and the email vault — Bop 2.5.0 ---
   'Live': 'Đa Live',
   'Vault': 'Két mật khẩu',
-  'MULTI-LIVE · BOP 2.6.0': 'ĐA LIVE · BOP 2.6.0',
+  'MULTI-LIVE · BOP 2.6.1': 'ĐA LIVE · BOP 2.6.1',
   'Four lives at once.': 'Bốn live cùng lúc.',
   'TikTok · YouTube · Facebook · any page · HLS/DASH. Each tile plays the official page itself — no stream is ever extracted.':
     'TikTok · YouTube · Facebook · trang web bất kỳ · HLS/DASH. Mỗi ô phát chính trang gốc — không bao giờ trích xuất luồng.',
@@ -475,7 +475,7 @@ Object.assign(VI, {
   'All four tiles are in use. Remove one first.': 'Cả 4 ô đang dùng. Hãy xoá bớt một ô.',
   'Saved tiles come back after a restart as slots only — nothing loads until you press Start. Sound stays off per tile until you turn it on.':
     'Sau khi khởi động lại, các ô chỉ hiện danh sách — không tải gì cho tới khi bạn bấm Mở. Âm thanh mỗi ô vẫn tắt cho tới khi bạn bật.',
-  'THE VAULT · BOP 2.6.0': 'KÉT MẬT KHẨU · BOP 2.6.0',
+  'THE VAULT · BOP 2.6.1': 'KÉT MẬT KHẨU · BOP 2.6.1',
   'Your email passwords, sealed.': 'Mật khẩu email của bạn, được niêm.',
   'Sealed with this PC\u2019s own key store before the disk ever sees them. Nothing is sent anywhere.':
     'Được mã hoá bằng khoá của chính máy này trước khi chạm đĩa. Không gửi đi đâu cả.',

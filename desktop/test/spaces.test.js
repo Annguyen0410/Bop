@@ -537,6 +537,15 @@ test('the saved multi-live slots are validated and round-trip through normalize'
   assert.deepStrictEqual(spaces.normalize({ version: spaces.STATE_VERSION, liveSlots: 'nope' }).liveSlots, [null, null, null, null]);
 });
 
+test('the last announced update version is stored, validated, and empty by default', () => {
+  assert.strictEqual(spaces.defaultState().updateNotified, '');
+  assert.strictEqual(spaces.normalize({ updateNotified: '2.6.0' }).updateNotified, '2.6.0');
+  assert.strictEqual(spaces.normalize({ updateNotified: ' 2.6.1-rc1 ' }).updateNotified, '2.6.1-rc1');
+  assert.strictEqual(spaces.normalize({ updateNotified: 'not a version' }).updateNotified, '');
+  assert.strictEqual(spaces.normalize({ updateNotified: 42 }).updateNotified, '');
+  assert.strictEqual(spaces.normalize({ version: spaces.STATE_VERSION }).updateNotified, '');
+});
+
 test('the hub language is a stored choice among system, English and Vietnamese', () => {
   assert.equal(spaces.defaultState().language, 'system', 'a Vietnamese system speaks Vietnamese by itself');
   assert.equal(spaces.normalize({ ...spaces.defaultState(), language: 'vi' }).language, 'vi');

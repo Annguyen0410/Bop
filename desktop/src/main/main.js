@@ -201,20 +201,67 @@ if (!SMOKE && !LIVE_CHECK) {
 // copy instead. The lock is taken per `userData` path (see app-spaces.js), so a *different* app space
 // is a different instance and runs beside this one — which is the whole point of the feature. A smoke
 // run never takes the lock, so verification can always run next to a Bop the user has open.
-const singleInstance = SMOKE || LIVE_CHECK ? true : app.requestSingleInstanceLock();
+const INSTANCE_DATA = {
+  version: app.getVersion(),
+  // Portable builds run from a temporary extraction; the outer EXE is what a relaunch must start.
+  execPath: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
+};
+const singleInstance = SMOKE || LIVE_CHECK ? true : app.requestSingleInstanceLock(INSTANCE_DATA);
 // Set once the async start-up has built the shell, bubble and tray. A second launch that arrives while
 // the settings are still loading must not call showDashboard against a null state or race createShellWindow.
 let startupComplete = false;
-let pendingSecondInstance = false;
+let pendingSecondInstance = null;
+let handoffInProgress = false;
 if (!singleInstance) {
   app.quit();
 } else if (!SMOKE && !LIVE_CHECK) {
-  // The second launch is a request to see the hub, not a second copy of it.
-  app.on('second-instance', () => {
-    if (!startupComplete) { pendingSecondInstance = true; return; }
-    if (!shellWindow || shellWindow.isDestroyed()) createShellWindow();
-    showDashboard(openSpaceId);
+  // The second launch is normally a request to see the hub. When it is a *newer* build opened while this
+  // older copy still sits in the tray, the old process hands over to the new executable and exits: the
+  // update was installed, so the old version must not stay alive showing "update ready" forever.
+  app.on('second-instance', (_event, _commandLine, _workingDirectory, additionalData) => {
+    if (!startupComplete) { pendingSecondInstance = additionalData || {}; return; }
+    handleSecondInstance(additionalData || {});
   });
+}
+
+/**
+ * The second launch either focuses the existing hub or — when a newer executable was opened over this
+ * one — flushes and closes this copy before starting the new build. Flushing first keeps the settings
+ * and disposable-cache promises intact, and releasing the lock before spawning lets the new process
+ * acquire it immediately.
+ */
+function handleSecondInstance(data) {
+  const executable = updates.handoffExecutable(data, app.getVersion());
+  if (executable && !handoffInProgress) {
+    try {
+      const resolved = path.resolve(executable);
+      if (path.isAbsolute(executable) && fs.statSync(resolved).isFile()) {
+        handoffInProgress = true;
+        void handoffToNewer(resolved);
+        return;
+      }
+    } catch (_) {}
+  }
+  if (!shellWindow || shellWindow.isDestroyed()) createShellWindow();
+  showDashboard(openSpaceId);
+}
+
+async function handoffToNewer(executable) {
+  app.isQuitting = true;
+  globalShortcut.unregisterAll();
+  clearInterval(cacheTimer);
+  clearTimeout(cacheCheckTimer);
+  clearInterval(engineSweepTimer);
+  if (notesServer) void notesServer.close();
+  liveGrid.stopAll();
+  try { if (state) await saveSettings(); } catch (_) {}
+  try { await purgeDisposableCaches(); } catch (_) {}
+  try {
+    app.releaseSingleInstanceLock();
+    const child = spawn(executable, [], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch (_) {}
+  app.exit(0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2089,8 +2136,9 @@ function showReminder(alert) {
     deliverReminder();
   }
   clearTimeout(reminderTimer);
-  // The forced update notice never times out ([popup.sticky]); every other card lives [POPUP_MS].
-  reminderTimer = popup.sticky(alert) ? null : setTimeout(hideReminder, popup.POPUP_MS);
+  // Every card, including the update notice, dismisses itself after [POPUP_MS]. Update visibility that
+  // must outlive the card lives in Settings and the tray tooltip instead of a permanently stuck window.
+  reminderTimer = setTimeout(hideReminder, popup.POPUP_MS);
 }
 
 /**
@@ -3210,7 +3258,7 @@ function applyGlobalHotkey() {
  * is downloaded or applied here — the builds are unsigned and the proposal that adds that starts with
  * signing.
  */
-let updateInfo = { mode: 'dev', version: '', url: '', notes: '', checkedAt: 0, error: '' };
+let updateInfo = { mode: updatePlanNow().mode, version: '', url: '', notes: '', checkedAt: 0, error: '' };
 
 function updatePlanNow() { return updates.updatePlan({ packaged: app.isPackaged, portable: process.env.PORTABLE_EXECUTABLE_FILE != null }); }
 
@@ -3226,18 +3274,22 @@ async function openUpdatePage() {
 }
 
 /**
- * The forced update notice ("tooltip đi cưỡng chế"): a newer release is never left sitting silently in
- * Settings — this card puts it on screen and keeps it there ([popup.sticky]) until the user opens the
- * download page or hides it. It is raised on every check that still finds a newer release, so hiding it
- * postpones the notice, it does not retire it.
+ * The update card: shown once per release version on screen, auto-dismissing after [popup.POPUP_MS].
+ * Hiding it or restarting the old build does not raise it again for the same version; Settings → Updates
+ * and the tray tooltip keep reporting the available release until the app actually runs the new version.
  */
 function raiseUpdateCard(release) {
   if (!release || !release.url) return;
   showReminder({
     spaceId: '', tag: `update:${release.version}`, kind: 'update',
     title: `Bop ${release.version} is ready`,
-    body: `You have ${app.getVersion()}. Open the download page to get it — Bop never replaces its own binary.`,
+    body: `You have ${app.getVersion()}. Open the download page to get it — after installing, quit Bop from the tray and open the new build.`,
   });
+}
+
+/** A card left over from an update that is no longer newer (for example right after an upgrade). */
+function dismissUpdateCard() {
+  if (reminderQueue.current && reminderQueue.current.kind === 'update') hideReminder();
 }
 
 async function checkForUpdates() {
@@ -3248,12 +3300,23 @@ async function checkForUpdates() {
   }
   try {
     const release = updates.parseRelease(await updates.fetchLatestRelease(), app.getVersion());
-    updateInfo = release
-      ? { mode: plan.mode, version: release.version, url: release.url, notes: release.notes, checkedAt: Date.now(), error: '' }
-      : { ...updateInfo, mode: plan.mode, version: '', url: '', notes: '', checkedAt: Date.now(), error: '' };
+    if (release) {
+      updateInfo = { mode: plan.mode, version: release.version, url: release.url, notes: release.notes, checkedAt: Date.now(), error: '' };
+      if (state && updates.shouldAnnounce(release, state.updateNotified)) {
+        state = { ...state, updateNotified: release.version };
+        await saveSettings().catch(() => {});
+        raiseUpdateCard(release);
+      }
+    } else {
+      updateInfo = { ...updateInfo, mode: plan.mode, version: '', url: '', notes: '', checkedAt: Date.now(), error: '' };
+      dismissUpdateCard();
+      if (state && state.updateNotified) {
+        state = { ...state, updateNotified: '' };
+        await saveSettings().catch(() => {});
+      }
+    }
     broadcast();
     refreshTray();
-    if (release) raiseUpdateCard(release);
     return { ok: true, mode: plan.mode, update: release };
   } catch (failure) {
     updateInfo = { ...updateInfo, mode: plan.mode, checkedAt: Date.now(), error: failure.message };
@@ -4277,10 +4340,10 @@ if (singleInstance) app.whenReady().then(async () => {
   if (state.bubble) createBubble();
   createTray();
   startupComplete = true;
-  if (pendingSecondInstance) {
-    pendingSecondInstance = false;
-    if (!shellWindow || shellWindow.isDestroyed()) createShellWindow();
-    showDashboard(openSpaceId);
+  if (pendingSecondInstance !== null) {
+    const data = pendingSecondInstance;
+    pendingSecondInstance = null;
+    handleSecondInstance(data);
   }
   if (!SMOKE || LIVE_CHECK) restoreRememberedSpaces();
 
