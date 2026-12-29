@@ -2391,7 +2391,10 @@ function notePreview(note) {
 
 function snapshot() {
   return {
-    spaces: state.spaces,
+    spaces: state.spaces.map((space) => ({
+      ...space,
+      defaultPhoneLayout: spaces.defaultPhoneLayout(spaces.appOrDefault(space.appId), space.kind),
+    })),
     notes: (state.notes || []).map(notePreview),
     notesSync: { enabled: state.notesEnabled, running: !!notesServer, error: notesSyncError,
       token: state.notesToken || '', port: notesSync.PORT, addresses: notesSync.localAddresses(),
@@ -2403,6 +2406,7 @@ function snapshot() {
     liveSlots: liveGrid.slots(),
     enabled: spaces.enabledSpaces(state).map((space) => ({
       ...space,
+      defaultPhoneLayout: spaces.defaultPhoneLayout(spaces.appOrDefault(space.appId), space.kind),
       accent: spaces.hexColor(space.appId),
       vip: space.vip === true,
       hosts: spaces.hostsFor(space),

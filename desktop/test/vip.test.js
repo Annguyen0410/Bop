@@ -173,6 +173,7 @@ test('catalog: a mailbox starts on its desktop web app, not the legacy mobile bu
   assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('outlook'), 'mail'), false);
   assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('yahoomail'), 'mail'), false);
   assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('prolific'), 'tasks'), true, 'task panels keep the phone layout');
+  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('usertesting'), 'tasks'), false, 'UserTesting uses the desktop site because its mobile web page only offers the app');
 });
 
 test('catalog: an identity host is allowed only inside a mailbox space', () => {

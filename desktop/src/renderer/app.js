@@ -581,7 +581,7 @@ const GUIDE = [
   ['05 / Filter the noise with a phrase', 'A selector decides *where* Bop looks; a phrase decides *whether* a change is worth a card. Set “only card me when the page contains” to available and a board that reshuffles its own widgets stays silent until a study actually opens. Set “stay quiet when the page contains” to mute something that churns on its own. Both are plain, case-insensitive text, and both are optional. Both match against the page title and the watched text together — the selector’s matches, or the whole page when the selector is empty or matches nothing — and only the first 20 000 characters of it. So on a whole-page watch, one ignored word in a footer keeps the entire watch quiet; put a selector on the watch if you want the phrase to decide only about the part you care about.'],
   ['06 / Notifications from each account', 'Open each space once. Bop listens to native tab-title updates independently of website notifications, and mirrors successful window.Notification events as a supplementary source. Only unread increases after the initial baseline alert; identical readings do not repeat. Titles expose an aggregate count or dot, not message IDs: unchanged counts, capped badges, already-read messages and per-conversation details cannot be reconstructed. Closing the interface keeps loaded sessions in the tray; Quit exits. Stop monitoring releases that space and keeps its cookies. OS notifications and sound obey OS permissions and Bop mute; portable Windows builds may lack working OS sound.'],
   ['07 / The tray, the bubble and starting with the computer', 'Bop asks Windows to launch it at sign-in, so it is already listening when the first message arrives; Settings and the tray menu both switch that off, and a start-up launch opens only the tray icon and the bubble — nothing appears over your work. The tray is the way back in: left-click brings the hub forward or puts it away again, right-click offers the spaces, the bubble, the start-up switch and Quit. The bubble is on by default, wears a drawn smile until you give it a picture of your own in Settings, and moves with a press anywhere on it — it follows the pointer and stays exactly where you let go, with the screen edge as the only limit. A press that does not travel is a click, so one click opens the space menu, a double-click does whatever the setting says and a right-click opens a quick menu. Exactly one Bop runs per profile, so clicking the app again while it is already running simply shows the hub it already has.'],
-  ['08 / Fitting the screen', 'Bop gives every space a narrow pane on purpose, and a desktop website is designed for a wider one — which is where a page ends up with its own dialog half off the edge, close button included, and no way to dismiss it. So a *task panel* asks for the mobile website by default: the same dashboard, laid out for an arbitrary width. A *messaging* space does the opposite, because the mobile site of these services is not their messages page: measured with the phone layout, tiktok.com/messages becomes the For You feed, web.whatsapp.com answers with a landing page, and so do Snapchat and Skype. Those pages cannot raise a message alert, so a social space loads the desktop site. Edit switches either way by hand, and switching reloads the page because the site picks its layout while serving it.'],
+  ['08 / Fitting the screen', 'Bop gives every space a narrow pane on purpose, and a desktop website is designed for a wider one — which is where a page ends up with its own dialog half off the edge, close button included, and no way to dismiss it. So a *task panel* asks for the mobile website by default: the same dashboard, laid out for an arbitrary width — except UserTesting, whose mobile site only asks you to download its phone app, so it starts on the desktop site. A *messaging* space does the opposite, because the mobile site of these services is not their messages page: measured with the phone layout, tiktok.com/messages becomes the For You feed, web.whatsapp.com answers with a landing page, and so do Snapchat and Skype. Those pages cannot raise a message alert, so a social space loads the desktop site. Edit switches either way by hand, and switching reloads the page because the site picks its layout while serving it.'],
   ['09 / Staying on the right site', 'A space only stays on the hosts listed in its card. A link that leaves them is handed to your normal browser instead of being opened inside the space, and a card tells you when that happened. Plain http is refused except on localhost.'],
   ['10 / What is stored', 'Space ids, labels, app choices, opened-space ids and watch settings, encrypted with the operating system’s own key store when one is available — Settings says so if it is not. Cookies and logged-in sessions live in Chromium’s profile for each space. Alerts are kept in memory only and are gone when Bop closes.'],
   ['11 / Linked notes', 'Desktop and Android can share quick notes and images over the same private Wi‑Fi. Turn LAN sync on in Desktop Settings, keep both apps open on that network, and pair Android with the shown private address and token. Sync is end-to-end encrypted with a one-time random token, with no Internet relay or cloud storage. Anyone on your private network who gets the token can read the notes, so keep it private and stop sync to revoke it.'],
@@ -709,6 +709,7 @@ function openEdit(id, note = null) {
   const space = state.spaces.find((value) => value.id === id);
   if (!space) return;
   const app = state.apps.find((value) => value.id === space.appId);
+  const phoneByDefault = space.defaultPhoneLayout === undefined ? space.kind === 'tasks' : space.defaultPhoneLayout === true;
   openModal(`
     <h2>${esc(space.label)}</h2>
     <p class="hint">${t('Slot')} ${esc(space.id)} · ${esc(app ? app.label : space.appId)}</p>
@@ -728,8 +729,8 @@ function openEdit(id, note = null) {
     <div class="field"><label for="edit-vip"><input type="checkbox" id="edit-vip" ${space.vip ? 'checked' : ''} /> ${t("VIP — a waiting card here turns the bubble's badge red with white digits")}</label></div>
     <div class="field"><label for="edit-layout">${t('Which website the space loads')}</label>
       <select id="edit-layout">
-        <option value="desktop" ${space.phoneLayout ? '' : 'selected'}>${t('Desktop site — the real chat and its notifications')}${space.kind !== 'tasks' ? ` ${t('(default)')}` : ''}</option>
-        <option value="phone" ${space.phoneLayout ? 'selected' : ''}>${t('Mobile site — fits this window')}${space.kind === 'tasks' ? ` ${t('(default)')}` : ''}</option>
+        <option value="desktop" ${space.phoneLayout ? '' : 'selected'}>${t('Desktop site — the full website')}${phoneByDefault ? '' : ` ${t('(default)')}`}</option>
+        <option value="phone" ${space.phoneLayout ? 'selected' : ''}>${t('Mobile site — fits this window')}${phoneByDefault ? ` ${t('(default)')}` : ''}</option>
       </select>
     </div>
     ${space.appId === 'custom' ? `<div class="field"><label for="edit-url">${t('Address')}</label><input id="edit-url" value="${esc(space.url)}" /></div>` : ''}
@@ -999,7 +1000,7 @@ function renderLive() {
     || { index, type: null, url: '', label: '', muted: true, started: false, status: 'idle', error: null });
   el('main').innerHTML = `
     <section class="hero">
-      <div class="eyebrow">${t('MULTI-LIVE · BOP 2.6.1')}</div>
+      <div class="eyebrow">${t('MULTI-LIVE · BOP 2.6.2')}</div>
       <h1>${t('Four lives at once.')}</h1>
       <div class="hero-row">
         <span class="count">${t('TikTok · YouTube · Facebook · any page · HLS/DASH. Each tile plays the official page itself — no stream is ever extracted.')}</span>
@@ -1055,7 +1056,7 @@ function renderVault() {
   const entries = vaultEntries || [];
   el('main').innerHTML = `
     <section class="hero">
-      <div class="eyebrow">${t('THE VAULT · BOP 2.6.1')}</div>
+      <div class="eyebrow">${t('THE VAULT · BOP 2.6.2')}</div>
       <h1>${t('Your email passwords, sealed.')}</h1>
       <div class="hero-row">
         <span class="count">${t('Sealed with this PC’s own key store before the disk ever sees them. Nothing is sent anywhere.')}</span>

@@ -322,11 +322,13 @@ const DEFAULT_SLOTS = ['A', 'B'];
  * every repair gate below — a file whose version falls under a gate is "repaired" on read, and a gate
  * above this number would therefore throw the user's own choice away on every single launch.
  */
-const STATE_VERSION = 8;
+const STATE_VERSION = 9;
 /** The version that lowered the default live-page budget to one page; see [DEFAULT_LIVE_LIMIT]. */
 const LIVE_LIMIT_VERSION = 7;
 /** The version that moved mailboxes off the legacy mobile build; see [defaultPhoneLayout]. */
 const MAIL_LAYOUT_VERSION = 6;
+/** The version that moved UserTesting off its phone web page, which only offers the mobile app; see [defaultPhoneLayout]. */
+const USERTESTING_LAYOUT_VERSION = 9;
 const BUBBLE_VERSION = 3;
 /** The version that introduced per-kind layouts; a file older than this gets its layout repaired once. */
 const LAYOUT_VERSION = 2;
@@ -362,17 +364,22 @@ const DEFAULT_PHONE_LAYOUT = true;
  * landing page, and `web.skype.com` refuses the browser outright. None of those pages shows a chat or
  * can raise a message alert, which is the one thing a `social` space exists for — so social spaces
  * start on the desktop site. Task panels keep the phone layout: they are dashboards built to be tapped
- * and their mobile form fits the narrow pane. AI spaces use their normal responsive layout; sign-in
- * providers that reject embedded browsers must use the explicit system-browser fallback.
+ * and their mobile form fits the narrow pane — except UserTesting, whose mobile website ends at a page
+ * telling the visitor to download the phone app instead of showing the tester dashboard. UserTesting
+ * therefore starts on the desktop site too; the phone layout stays one switch away in Edit. AI spaces
+ * use their normal responsive layout; sign-in providers that reject embedded browsers must use the
+ * explicit system-browser fallback.
  */
+const DESKTOP_TASK_APPS = new Set(['usertesting']);
 function defaultPhoneLayout(app, kind) {
   const resolved = KINDS.includes(kind) ? kind : (app && KINDS.includes(app.kind) ? app.kind : DEFAULT_KIND);
   // AI providers can reject embedded browsers regardless of layout. Keep the responsive layout and
   // expose the system-browser fallback; do not change the browser identity to imply support.
   if (resolved === 'ai') return true;
-  // Task panels are dashboards built to fit any width, so they keep the phone layout. Messaging apps and
-  // mailboxes do not: their phone build is a different, older client.
-  return resolved === 'tasks';
+  // Task panels are dashboards built to fit any width, so they keep the phone layout; a panel whose
+  // mobile site is only an app-download prompt (UserTesting) starts on the desktop site instead.
+  if (resolved !== 'tasks') return false;
+  return !(app && DESKTOP_TASK_APPS.has(app.id));
 }
 
 /**
@@ -869,8 +876,10 @@ function normalize(raw) {
     // A mailbox saved before [MAIL_LAYOUT_VERSION] carries the old "phone fits the pane" default, not a
     // choice the user made — and that default is Gmail's and Outlook's legacy mobile web client. Those
     // spaces are moved to the desktop web app once, here, the same way the social spaces were moved when
-    // their phone pages turned out to have no messages view at all.
-    const layout = version >= MAIL_LAYOUT_VERSION || kind !== 'mail' ? storedLayout : false;
+    // their phone pages turned out to have no messages view at all. UserTesting gets the same one-time
+    // repair for its old phone default: its mobile site is only a prompt to install the phone app.
+    const mailLayout = version >= MAIL_LAYOUT_VERSION || kind !== 'mail' ? storedLayout : false;
+    const layout = version >= USERTESTING_LAYOUT_VERSION || app.id !== 'usertesting' ? mailLayout : false;
     spaces.push({
       id,
       label: String((entry && entry.label) || `Account ${id}`).trim().slice(0, 60) || `Account ${id}`,
@@ -956,6 +965,7 @@ module.exports = {
   STATE_VERSION,
   LAYOUT_VERSION,
   MAIL_LAYOUT_VERSION,
+  USERTESTING_LAYOUT_VERSION,
   DEFAULT_WATCH_MINUTES,
   MIN_WATCH_MINUTES,
   MAX_WATCH_MINUTES,

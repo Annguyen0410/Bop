@@ -3,6 +3,19 @@
 All notable changes to Bop are documented here. Releases are published on
 [GitHub](https://github.com/Annguyen0410/Bop/releases).
 
+## [2.6.2] — 2026-12-28
+
+Desktop UserTesting layout fix.
+
+- UserTesting spaces now start on the desktop website. Its phone web page ends at a prompt to install
+  the UserTesting phone app instead of showing the tester dashboard, and on the phone layout signing
+  in appeared to lead back to the login page.
+- Existing UserTesting spaces still stored on the old phone default are migrated to the desktop layout
+  once on read; the per-space layout switch in Edit remains available and a version-9 choice is kept.
+- Edit → Which website the space loads now marks the actual default for each space and uses clearer
+  desktop-site wording translated in Vietnamese.
+- Android APKs rebuilt as 2.6.2 (`versionCode` 17) with no functional changes beyond the version bump.
+
 ## [2.6.1] — 2026-12-28
 
 Desktop update-notice bug-fix release.

@@ -31,7 +31,7 @@ Two sections carry the product argument rather than describing it:
   report, and a plain block of what Bop cannot do.
 
 The page does not invent a store listing or a signed desktop build. All four download links point
-at the real `v2.6.1` release assets (the two desktop EXEs are unsigned; the Android APKs are signed for
+at the real `v2.6.2` release assets (the two desktop EXEs are unsigned; the Android APKs are signed for
 their respective application IDs).
 
 ## Modern web techniques used

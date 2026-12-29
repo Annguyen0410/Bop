@@ -322,6 +322,8 @@ test('a messaging space asks for the desktop site, a task panel for the layout t
   // off the edge, close button included.
   assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('tiktok'), 'social'), false);
   assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('prolific'), 'tasks'), true);
+  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('usertesting'), 'tasks'), false,
+    'UserTesting starts on the desktop site: its mobile web page only offers the phone app, not the dashboard');
   assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('chatgpt'), 'ai'), true,
     'AI spaces keep the responsive layout; embedded sign-in uses the explicit external-browser fallback');
   assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('claude'), 'ai'), true);
@@ -332,6 +334,8 @@ test('a messaging space asks for the desktop site, a task panel for the layout t
   let state = spaces.defaultState();
   state = spaces.enableSlot(state, 'C', { appId: 'prolific', kind: 'tasks' });
   assert.strictEqual(spaces.accountFor(state, 'C').phoneLayout, true, 'a new task panel fits by default');
+  state = spaces.enableSlot(state, 'F', { appId: 'usertesting', kind: 'tasks' });
+  assert.strictEqual(spaces.accountFor(state, 'F').phoneLayout, false, 'a new UserTesting space starts on the desktop site');
   state = spaces.enableSlot(state, 'D', { appId: 'telegram', kind: 'social' });
   assert.strictEqual(spaces.accountFor(state, 'D').phoneLayout, false, 'a new messaging space uses the desktop site');
   state = spaces.enableSlot(state, 'G', { appId: 'gemini', kind: 'ai' });
@@ -364,6 +368,18 @@ test('a messaging space asks for the desktop site, a task panel for the layout t
   assert.strictEqual(spaces.accountFor(old, 'D').phoneLayout, true, 'a task panel keeps its layout');
   assert.strictEqual(spaces.accountFor(old, 'E').phoneLayout, false);
   assert.strictEqual(old.version, spaces.STATE_VERSION);
+
+  // A UserTesting space saved before the desktop default carries the old phone choice, not the user's
+  // own: it is moved to the desktop site once, and from this version on a stored choice is kept.
+  const replied = spaces.normalize({ version: spaces.USERTESTING_LAYOUT_VERSION - 1,
+    spaces: [{ id: 'C', appId: 'usertesting', kind: 'tasks', phoneLayout: true }] });
+  assert.strictEqual(spaces.accountFor(replied, 'C').phoneLayout, false, 'an old UserTesting phone default is repaired');
+  const currentUsertesting = spaces.normalize({ version: spaces.STATE_VERSION,
+    spaces: [{ id: 'C', appId: 'usertesting', kind: 'tasks', phoneLayout: true }] });
+  assert.strictEqual(spaces.accountFor(currentUsertesting, 'C').phoneLayout, true, 'a current UserTesting phone choice is kept');
+  const oldTask = spaces.normalize({ version: spaces.USERTESTING_LAYOUT_VERSION - 1,
+    spaces: [{ id: 'C', appId: 'prolific', kind: 'tasks', phoneLayout: true }] });
+  assert.strictEqual(spaces.accountFor(oldTask, 'C').phoneLayout, true, 'other task panels keep the phone layout');
 
   // From the current version on, the stored value is what the user chose, in both directions.
   const current = spaces.normalize({ version: spaces.STATE_VERSION,
