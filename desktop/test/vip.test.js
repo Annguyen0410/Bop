@@ -145,19 +145,17 @@ for (const id of MAIL_IDS) {
   });
 }
 
-test('catalog: a mailbox stored under the old phone default is repaired once', () => {
-  // The old default put every non-social space on the phone layout; for a mailbox that is the legacy
-  // mobile client, so a file written before the fix gets the desktop web app once.
-  const old = spaces.normalize({ version: spaces.MAIL_LAYOUT_VERSION - 1,
-    spaces: [{ id: 'A', appId: 'gmail', kind: 'mail', phoneLayout: true }] });
+test('catalog: every saved phone layout is repaired to the locked desktop site', () => {
+  const old = spaces.normalize({ version: 1, spaces: [
+    { id: 'A', appId: 'gmail', kind: 'mail', phoneLayout: true },
+    { id: 'B', appId: 'prolific', kind: 'tasks', phoneLayout: true },
+  ] });
   assert.strictEqual(spaces.accountFor(old, 'A').phoneLayout, false);
-  // From the current version on, a stored choice is the user's and is kept either way.
-  const kept = spaces.normalize({ version: spaces.MAIL_LAYOUT_VERSION,
+  assert.strictEqual(spaces.accountFor(old, 'B').phoneLayout, false);
+  // Even a current-version file cannot enable the mobile site any more.
+  const kept = spaces.normalize({ version: spaces.STATE_VERSION,
     spaces: [{ id: 'A', appId: 'gmail', kind: 'mail', phoneLayout: true }] });
-  assert.strictEqual(spaces.accountFor(kept, 'A').phoneLayout, true);
-  const other = spaces.normalize({ version: 1,
-    spaces: [{ id: 'A', appId: 'prolific', kind: 'tasks', phoneLayout: true }] });
-  assert.strictEqual(spaces.accountFor(other, 'A').phoneLayout, true, 'a task panel is untouched');
+  assert.strictEqual(spaces.accountFor(kept, 'A').phoneLayout, false);
 });
 
 test('catalog: a mailbox space keeps its kind through a saved file', () => {
@@ -166,14 +164,14 @@ test('catalog: a mailbox space keeps its kind through a saved file', () => {
   assert.strictEqual(spaces.accountFor(state, 'A').appId, 'gmail');
 });
 
-test('catalog: a mailbox starts on its desktop web app, not the legacy mobile build', () => {
-  // Gmail and Outlook serve the modern web app to a desktop user agent and an older mobile web client
-  // to a phone one, so the mailbox default is the desktop site; the mobile site stays one switch away.
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('gmail'), 'mail'), false);
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('outlook'), 'mail'), false);
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('yahoomail'), 'mail'), false);
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('prolific'), 'tasks'), true, 'task panels keep the phone layout');
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('usertesting'), 'tasks'), false, 'UserTesting uses the desktop site because its mobile web page only offers the app');
+test('catalog: every service uses the locked desktop agent', () => {
+  const agent = spaces.userAgentFor({ chrome: '140.0.7339.80', platform: 'win32' });
+  assert.ok(!/Android|Mobile/.test(agent), agent);
+  for (const app of spaces.APPS) {
+    const state = spaces.normalize({ version: spaces.STATE_VERSION,
+      spaces: [{ id: 'A', appId: app.id, kind: app.kind, phoneLayout: true }] });
+    assert.strictEqual(spaces.accountFor(state, 'A').phoneLayout, false, `${app.id} is desktop-locked`);
+  }
 });
 
 test('catalog: an identity host is allowed only inside a mailbox space', () => {

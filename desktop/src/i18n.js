@@ -61,8 +61,6 @@ const VI = {
   'needs an address': 'cần địa chỉ',
   'This space loads the desktop website': 'Không gian này tải bản web máy tính',
   'desktop site': 'web máy tính',
-  'This space loads the mobile website, which fits this window': 'Không gian này tải bản web điện thoại, vừa với cửa sổ này',
-  'mobile site': 'web điện thoại',
   ' · needs “{word}”': ' · cần “{word}”',
   'Watched every {n} min': 'Theo dõi mỗi {n} phút',
   '; only alerts when the page says “{word}”': '; chỉ cảnh báo khi trang có chữ “{word}”',
@@ -322,10 +320,6 @@ const VI = {
   'Slot': 'Ô',
   'Service': 'Dịch vụ',
   'Group': 'Nhóm',
-  'Which website the space loads': 'Không gian tải bản web nào',
-  'Desktop site — the full website': 'Web máy tính — toàn bộ trang web',
-  '(default)': '(mặc định)',
-  'Mobile site — fits this window': 'Web điện thoại — vừa với cửa sổ này',
   'VIP — a waiting card here turns the bubble\'s badge red with white digits':
     'VIP — thẻ chờ ở đây làm badge bong bóng đỏ với chữ trắng',
   'Sign-in sites you allowed': 'Trang đăng nhập bạn đã cho phép',
@@ -414,7 +408,7 @@ Object.assign(VI, {
   "07 / The tray, the bubble and starting with the computer": "07 / Khay, bong bóng và khởi động cùng máy",
   "Bop asks Windows to launch it at sign-in, so it is already listening when the first message arrives; Settings and the tray menu both switch that off, and a start-up launch opens only the tray icon and the bubble — nothing appears over your work. The tray is the way back in: left-click brings the hub forward or puts it away again, right-click offers the spaces, the bubble, the start-up switch and Quit. The bubble is on by default, wears a drawn smile until you give it a picture of your own in Settings, and moves with a press anywhere on it — it follows the pointer and stays exactly where you let go, with the screen edge as the only limit. A press that does not travel is a click, so one click opens the space menu, a double-click does whatever the setting says and a right-click opens a quick menu. Exactly one Bop runs per profile, so clicking the app again while it is already running simply shows the hub it already has.": "Bop xin Windows khởi động nó khi đăng nhập, nên nó đã sẵn sàng nghe khi tin đầu tiên đến; Cài đặt và menu khay đều tắt được, và lần khởi động khi đăng nhập chỉ mở biểu tượng khay và bong bóng — không có gì phủ lên việc bạn đang làm. Khay là đường về: nhấp trái đưa hub lên hoặc cất đi, nhấp phải đưa ra các không gian, bong bóng, công tắc khởi động cùng máy và Thoát. Bong bóng bật sẵn, đeo khuôn mặt vẽ cho tới khi bạn tự đặt ảnh trong Cài đặt, và di chuyển bằng cách nhấn vào bất kỳ đâu trên nó — nó theo con trỏ và nằm đúng chỗ bạn thả, chỉ mép màn hình là giới hạn. Một cú nhấn không di chuyển là một cú nhấp, nên nhấp một lần mở menu không gian, nhấp đúa làm theo cài đặt và nhấp phải mở menu nhanh. Mỗi hồ sơ chỉ chạy đúng một Bop, nên bấm app lần nữa khi nó đang chạy chỉ hiện hub sẵn có.",
   "08 / Fitting the screen": "08 / Vừa màn hình",
-  "Bop gives every space a narrow pane on purpose, and a desktop website is designed for a wider one — which is where a page ends up with its own dialog half off the edge, close button included, and no way to dismiss it. So a *task panel* asks for the mobile website by default: the same dashboard, laid out for an arbitrary width — except UserTesting, whose mobile site only asks you to download its phone app, so it starts on the desktop site. A *messaging* space does the opposite, because the mobile site of these services is not their messages page: measured with the phone layout, tiktok.com/messages becomes the For You feed, web.whatsapp.com answers with a landing page, and so do Snapchat and Skype. Those pages cannot raise a message alert, so a social space loads the desktop site. Edit switches either way by hand, and switching reloads the page because the site picks its layout while serving it.": "Bop cố ý cho mỗi không gian một khung hẹp, còn trang web máy tính được thiết kế cho khung rộng hơn — đó là khi trang tự có hộp thoại lòi ra ngoài mép, nút đóng cũng vậy, và không cách nào tắt. Vì thế *bảng nhiệm vụ* mặc định hỏi bản web điện thoại: cùng bảng điều khiển đó, nhưng bố cục cho bề rộng tùy ý — trừ UserTesting, vì bản mobile của nó chỉ hiện lời nhắc tải ứng dụng điện thoại, nên nó mặc định mở bản web máy tính. Không gian *nhắn tin* làm ngược lại, vì bản mobile của các dịch vụ này không phải trang tin nhắn: đã đo với bố cục điện thoại, tiktok.com/messages thành trang For You, web.whatsapp.com trả về trang landing, Snapchat và Skype cũng vậy. Những trang đó không thể cảnh báo tin nhắn, nên không gian mạng xã hội tải bản web máy tính. Sửa cho phép đổi tay, và việc đổi tải lại trang vì trang chọn bố cục ngay khi phục vụ.",
+  "Every space loads the desktop website. The mobile-site switch is gone: messaging sites do not show their messages page on a phone layout — tiktok.com/messages becomes the For You feed, web.whatsapp.com and Snapchat answer with landing pages, and Skype refuses the browser — so those pages could not raise a message alert; and task panels such as UserTesting only offer an app-download prompt on mobile. The desktop site is fixed for every space and cannot be turned off in Edit.": "Mọi không gian đều tải bản web máy tính. Công tắc web điện thoại đã bị khóa bỏ: các trang nhắn tin không hiển thị trang tin nhắn ở bố cục điện thoại — tiktok.com/messages biến thành bảng tin For You, web.whatsapp.com và Snapchat trả về trang landing, còn Skype từ chối trình duyệt — nên những trang đó không thể cảnh báo tin nhắn; và các bảng nhiệm vụ như UserTesting chỉ hiện lời nhắc tải ứng dụng trên điện thoại. Bản web máy tính được cố định cho mọi không gian và không thể tắt trong Sửa.",
   "09 / Staying on the right site": "09 / Ở đúng trang",
   "A space only stays on the hosts listed in its card. A link that leaves them is handed to your normal browser instead of being opened inside the space, and a card tells you when that happened. Plain http is refused except on localhost.": "Một không gian chỉ ở lại trên các host liệt kê trong thẻ của nó. Liên kết ra ngoài được đưa sang trình duyệt thường thay vì mở trong không gian, và thẻ sẽ báo khi điều đó xảy ra. http thuần bị từ chối trừ localhost.",
   "10 / What is stored": "10 / Những gì được lưu",
@@ -444,7 +438,7 @@ Object.assign(VI, {
   // --- multi-live grid ("Đa Live") and the email vault — Bop 2.5.0 ---
   'Live': 'Đa Live',
   'Vault': 'Két mật khẩu',
-  'MULTI-LIVE · BOP 2.6.3': 'ĐA LIVE · BOP 2.6.3',
+  'MULTI-LIVE · BOP 2.6.4': 'ĐA LIVE · BOP 2.6.4',
   'Four lives at once.': 'Bốn live cùng lúc.',
   'TikTok · YouTube · Facebook · any page · HLS/DASH. Each tile plays the official page itself — no stream is ever extracted.':
     'TikTok · YouTube · Facebook · trang web bất kỳ · HLS/DASH. Mỗi ô phát chính trang gốc — không bao giờ trích xuất luồng.',
@@ -475,7 +469,7 @@ Object.assign(VI, {
   'All four tiles are in use. Remove one first.': 'Cả 4 ô đang dùng. Hãy xoá bớt một ô.',
   'Saved tiles come back after a restart as slots only — nothing loads until you press Start. Sound stays off per tile until you turn it on.':
     'Sau khi khởi động lại, các ô chỉ hiện danh sách — không tải gì cho tới khi bạn bấm Mở. Âm thanh mỗi ô vẫn tắt cho tới khi bạn bật.',
-  'THE VAULT · BOP 2.6.3': 'KÉT MẬT KHẨU · BOP 2.6.3',
+  'THE VAULT · BOP 2.6.4': 'KÉT MẬT KHẨU · BOP 2.6.4',
   'Your email passwords, sealed.': 'Mật khẩu email của bạn, được niêm.',
   'Sealed with this PC\u2019s own key store before the disk ever sees them. Nothing is sent anywhere.':
     'Được mã hoá bằng khoá của chính máy này trước khi chạm đĩa. Không gửi đi đâu cả.',

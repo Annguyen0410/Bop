@@ -313,89 +313,49 @@ test('the same AI service can sit in two spaces with two isolated logins', () =>
     'https://accounts.google.com/signin'));
 });
 
-test('a messaging space asks for the desktop site, a task panel for the layout that fits', () => {
-  // Measured with the phone user agent this build used for every space: tiktok.com/messages is replaced
-  // by the For You feed, web.whatsapp.com answers with its /mobile/ landing page, Snapchat serves a
-  // mobile landing page and web.skype.com refuses the browser. None of those pages shows a chat or can
-  // raise a message alert, so a social space starts on the desktop site, while a task panel keeps the
-  // mobile layout that fits the narrow pane — the wide layout is where a panel's dialog ends up half
-  // off the edge, close button included.
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('tiktok'), 'social'), false);
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('prolific'), 'tasks'), true);
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('usertesting'), 'tasks'), false,
-    'UserTesting starts on the desktop site: its mobile web page only offers the phone app, not the dashboard');
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('chatgpt'), 'ai'), true,
-    'AI spaces keep the responsive layout; embedded sign-in uses the explicit external-browser fallback');
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('claude'), 'ai'), true);
-  assert.strictEqual(spaces.defaultPhoneLayout(spaces.appById('gemini'), 'ai'), true);
-  assert.strictEqual(spaces.DEFAULT_PHONE_LAYOUT, true, 'the phone layout is still the constant itself');
+test('every space is locked to the desktop site for every service and kind', () => {
+  // The mobile-site switch was removed: phone layouts either had no messages UI (TikTok, WhatsApp,
+  // Snapchat, Skype) or only an app-download prompt (UserTesting). Every space now requests the desktop
+  // website and no code path can flip it back.
+  assert.strictEqual(spaces.defaultPhoneLayout, undefined);
+  assert.strictEqual(spaces.setPhoneLayout, undefined);
   assert.ok(spaces.defaultState().spaces.every((space) => space.phoneLayout === false));
 
   let state = spaces.defaultState();
   state = spaces.enableSlot(state, 'C', { appId: 'prolific', kind: 'tasks' });
-  assert.strictEqual(spaces.accountFor(state, 'C').phoneLayout, true, 'a new task panel fits by default');
   state = spaces.enableSlot(state, 'F', { appId: 'usertesting', kind: 'tasks' });
-  assert.strictEqual(spaces.accountFor(state, 'F').phoneLayout, false, 'a new UserTesting space starts on the desktop site');
   state = spaces.enableSlot(state, 'D', { appId: 'telegram', kind: 'social' });
-  assert.strictEqual(spaces.accountFor(state, 'D').phoneLayout, false, 'a new messaging space uses the desktop site');
   state = spaces.enableSlot(state, 'G', { appId: 'gemini', kind: 'ai' });
-  assert.strictEqual(spaces.accountFor(state, 'G').phoneLayout, true, 'a new AI space uses its responsive layout');
   state = spaces.enableSlot(state, 'E', { appId: 'telegram', kind: 'social', phoneLayout: true });
-  assert.strictEqual(spaces.accountFor(state, 'E').phoneLayout, true, 'and the phone layout can still be chosen');
+  state = spaces.enableSlot(state, 'H', { appId: 'custom', kind: 'tasks', phoneLayout: true });
+  for (const id of ['C', 'F', 'D', 'G', 'E', 'H']) {
+    assert.strictEqual(spaces.accountFor(state, id).phoneLayout, false, `${id} starts on the desktop site`);
+  }
+  for (const appId of ['tiktok', 'gmail', 'prolific', 'usertesting', 'chatgpt']) {
+    assert.strictEqual(spaces.accountFor(spaces.selectApp(state, 'D', appId), 'D').phoneLayout, false);
+  }
 
-  // Moving a space between the two halves of the hub moves its layout with it; choosing another app
-  // inside the same half leaves the user's own choice alone.
-  assert.strictEqual(spaces.accountFor(spaces.selectApp(state, 'D', 'prolific'), 'D').phoneLayout, true);
-  const sameHalf = spaces.selectApp(spaces.selectApp(state, 'D', 'prolific'), 'D', 'usertesting');
-  assert.strictEqual(spaces.accountFor(sameHalf, 'D').phoneLayout, true);
-
-  const chosen = spaces.setPhoneLayout(state, 'C', false);
-  assert.strictEqual(spaces.accountFor(chosen, 'C').phoneLayout, false);
-  assert.strictEqual(spaces.accountFor(spaces.setPhoneLayout(chosen, 'B', 'yes'), 'B').phoneLayout, false,
-    'only the real boolean true switches it on');
-
-  // A file from 0.1.2 recorded version 1, where every space was written with the phone layout default,
-  // so a social space reading true there is that default rather than a choice: it is moved once on read.
-  const old = spaces.normalize({
-    version: 1,
-    spaces: [
-      { id: 'C', appId: 'tiktok', kind: 'social', phoneLayout: true },
-      { id: 'D', appId: 'prolific', kind: 'tasks', phoneLayout: true },
-      { id: 'E', appId: 'telegram', kind: 'social', phoneLayout: false },
-    ],
-  });
-  assert.strictEqual(spaces.accountFor(old, 'C').phoneLayout, false, 'the old default does not survive');
-  assert.strictEqual(spaces.accountFor(old, 'D').phoneLayout, true, 'a task panel keeps its layout');
-  assert.strictEqual(spaces.accountFor(old, 'E').phoneLayout, false);
-  assert.strictEqual(old.version, spaces.STATE_VERSION);
-
-  // A UserTesting space saved before the desktop default carries the old phone choice, not the user's
-  // own: it is moved to the desktop site once, and from this version on a stored choice is kept.
-  const replied = spaces.normalize({ version: spaces.USERTESTING_LAYOUT_VERSION - 1,
-    spaces: [{ id: 'C', appId: 'usertesting', kind: 'tasks', phoneLayout: true }] });
-  assert.strictEqual(spaces.accountFor(replied, 'C').phoneLayout, false, 'an old UserTesting phone default is repaired');
-  const currentUsertesting = spaces.normalize({ version: spaces.STATE_VERSION,
-    spaces: [{ id: 'C', appId: 'usertesting', kind: 'tasks', phoneLayout: true }] });
-  assert.strictEqual(spaces.accountFor(currentUsertesting, 'C').phoneLayout, true, 'a current UserTesting phone choice is kept');
-  const oldTask = spaces.normalize({ version: spaces.USERTESTING_LAYOUT_VERSION - 1,
-    spaces: [{ id: 'C', appId: 'prolific', kind: 'tasks', phoneLayout: true }] });
-  assert.strictEqual(spaces.accountFor(oldTask, 'C').phoneLayout, true, 'other task panels keep the phone layout');
-
-  // From the current version on, the stored value is what the user chose, in both directions.
-  const current = spaces.normalize({ version: spaces.STATE_VERSION,
-    spaces: [{ id: 'C', appId: 'tiktok', kind: 'social', phoneLayout: true }] });
-  assert.strictEqual(spaces.accountFor(current, 'C').phoneLayout, true);
-
-  // An entry without the field at all follows its kind instead of guessing.
-  const padded = spaces.normalize({ version: spaces.STATE_VERSION, spaces: [
-    { id: 'C', appId: 'tiktok', kind: 'social' }, { id: 'D', appId: 'prolific', kind: 'tasks' }] });
-  assert.strictEqual(spaces.accountFor(padded, 'C').phoneLayout, false);
-  assert.strictEqual(spaces.accountFor(padded, 'D').phoneLayout, true);
-
-  // Hiding a space keeps its choice but must not silently reconfigure it.
+  // A saved phone layout from any older version is repaired on read, including a current-version file
+  // written by an old build or a hand edit.
+  for (const version of [1, 2, spaces.STATE_VERSION - 1, spaces.STATE_VERSION]) {
+    const migrated = spaces.normalize({
+      version,
+      spaces: [
+        { id: 'C', appId: 'tiktok', kind: 'social', phoneLayout: true },
+        { id: 'D', appId: 'prolific', kind: 'tasks', phoneLayout: true },
+        { id: 'E', appId: 'usertesting', kind: 'tasks', phoneLayout: true },
+        { id: 'F', appId: 'telegram', kind: 'social', phoneLayout: false },
+        { id: 'G', appId: 'gemini', kind: 'ai' },
+      ],
+    });
+    for (const id of ['C', 'D', 'E', 'F', 'G']) {
+      assert.strictEqual(spaces.accountFor(migrated, id).phoneLayout, false, `${id} (version ${version}) is desktop`);
+    }
+    assert.strictEqual(migrated.version, spaces.STATE_VERSION);
+  }
+  // Hiding a space keeps it desktop-locked too.
   const hidden = spaces.disableSlot(state, 'C');
-  assert.strictEqual(spaces.setPhoneLayout(hidden, 'C', true), hidden);
-  assert.strictEqual(spaces.accountFor(hidden, 'C').phoneLayout, true);
+  assert.strictEqual(spaces.accountFor(hidden, 'C').phoneLayout, false);
 });
 
 test('a space remembers the page it was last showing and returns there when reopened', () => {
@@ -405,10 +365,12 @@ test('a space remembers the page it was last showing and returns there when reop
   assert.strictEqual(spaces.openTarget(space).url, 'https://www.usertesting.com/', 'the first open still starts at home');
   state = spaces.setLastUrl(state, 'C', 'https://app.usertesting.com/dashboard');
   assert.strictEqual(spaces.accountFor(state, 'C').lastUrl, 'https://app.usertesting.com/dashboard');
-  assert.strictEqual(spaces.openTarget(spaces.accountFor(state, 'C'), { resume: true }).url,
-    'https://app.usertesting.com/dashboard', 'reopening returns to the last page');
-  assert.strictEqual(spaces.openTarget(spaces.accountFor(state, 'C')).url, 'https://www.usertesting.com/',
-    'without resume the home page is unchanged');
+  assert.strictEqual(spaces.openTarget(spaces.accountFor(state, 'C')).url,
+    'https://app.usertesting.com/dashboard', 'reopening returns to the last page with no option needed');
+  state = spaces.setLastUrl(state, 'C', 'https://app.usertesting.com/dashboard?tab=2#section');
+  assert.strictEqual(spaces.openTarget(spaces.accountFor(state, 'C')).url,
+    'https://app.usertesting.com/dashboard?tab=2#section', 'in-page query and hash addresses are remembered exactly');
+  state = spaces.setLastUrl(state, 'C', 'https://app.usertesting.com/dashboard');
   assert.strictEqual(spaces.setLastUrl(state, 'C', 'https://evil.test/steal'), state,
     'a page outside the space hosts is never remembered');
 
@@ -425,7 +387,7 @@ test('a space remembers the page it was last showing and returns there when reop
   assert.strictEqual(spaces.accountFor(spaces.setLastUrl(state, 'C', ''), 'C').lastUrl, '',
     'clearing a space forgets the old page');
   state = spaces.setLastUrl(state, 'C', 'https://www.usertesting.com/some-page');
-  assert.strictEqual(spaces.openTarget(spaces.accountFor(spaces.selectApp(state, 'C', 'custom'), 'C'), { resume: true }).url, '',
+  assert.strictEqual(spaces.openTarget(spaces.accountFor(spaces.selectApp(state, 'C', 'custom'), 'C')).url, '',
     'a custom space with no address still refuses to open');
 });
 
@@ -531,7 +493,7 @@ test('an older file gets the new live-page default once, and its own choice afte
   // Every repair gate must sit at or below the version the app writes into new files, or such a file
   // would fall under the gate and be "repaired" on every read — quietly re-defaulting the user's own
   // choice on every launch. STATE_VERSION is bumped exactly so this holds.
-  for (const gate of [spaces.LIVE_LIMIT_VERSION, spaces.CACHE_BUDGET_VERSION, spaces.LAYOUT_VERSION, spaces.MAIL_LAYOUT_VERSION]) {
+  for (const gate of [spaces.LIVE_LIMIT_VERSION, spaces.CACHE_BUDGET_VERSION]) {
     assert.ok(spaces.STATE_VERSION >= gate, `STATE_VERSION ${spaces.STATE_VERSION} is below repair gate ${gate}`);
   }
 });
@@ -623,7 +585,7 @@ test('a fresh profile is already a monitor: bubble on, starts with the machine, 
   // started one — the old default was off — so the bubble is switched on exactly once.
   assert.strictEqual(spaces.normalize({ version: 2, bubble: false }).bubble, true);
   assert.strictEqual(spaces.normalize({ version: 2, bubble: true }).bubble, true);
-  assert.strictEqual(spaces.normalize({ version: spaces.LAYOUT_VERSION, bubble: false }).bubble, true);
+  assert.strictEqual(spaces.normalize({ version: 2, bubble: false }).bubble, true);
 });
 
 test('alerts group by space and a repeated tag replaces its older card', () => {
@@ -640,23 +602,24 @@ test('alerts group by space and a repeated tag replaces its older card', () => {
   assert.strictEqual(spaces.pendingFor(alerts, 'D'), 1);
 });
 
-test('a space is never served with an agent that names the app itself', () => {
+test('a space is never served with an agent that names the app itself and always gets desktop Chrome', () => {
   // Measured on 0.1.5: app.usercrowd.com answered `unsupported_browser` — "Sorry, you can't use
   // UserCrowd on this version of Electron" — for the agent this app used to hand every space, and its
   // sign-in page for the same engine asked as Chrome. The Electron token is the whole difference.
   const chrome = '140.0.7339.80';
-  const desktop = spaces.userAgentFor({ phoneLayout: false }, { chrome, platform: 'win32' });
+  const desktop = spaces.userAgentFor({ chrome, platform: 'win32' });
   assert.ok(desktop.startsWith('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), desktop);
   assert.ok(desktop.includes(`Chrome/${chrome}`), desktop);
-  assert.ok(!/Mobile/.test(desktop));
-  assert.ok(spaces.userAgentFor({ phoneLayout: false }, { chrome, platform: 'darwin' }).includes('Macintosh'));
-  assert.ok(spaces.userAgentFor({ phoneLayout: false }, { chrome, platform: 'linux' }).includes('X11; Linux x86_64'));
-  const phone = spaces.userAgentFor({ phoneLayout: true }, { chrome, platform: 'win32' });
-  assert.ok(/Android 14/.test(phone) && /Mobile/.test(phone), phone);
-  assert.ok(phone.includes(`Chrome/${chrome}`), phone);
-  for (const agent of [phone, desktop]) assert.ok(!/electron|bop/i.test(agent), agent);
-  // No space at all still resolves to the layout that fits, never to undefined.
-  assert.strictEqual(spaces.userAgentFor(null, { chrome, platform: 'win32' }), phone);
+  assert.ok(!/Mobile|Android/.test(desktop), desktop);
+  assert.ok(spaces.userAgentFor({ chrome, platform: 'darwin' }).includes('Macintosh'));
+  assert.ok(spaces.userAgentFor({ chrome, platform: 'linux' }).includes('X11; Linux x86_64'));
+  assert.ok(!/Mobile|Android/.test(spaces.userAgentFor({ chrome, platform: 'darwin' })));
+  assert.ok(!/Mobile|Android/.test(spaces.userAgentFor({ chrome, platform: 'linux' })));
+  assert.ok(!/electron|bop/i.test(desktop), desktop);
+  // No environment at all still resolves to a desktop Chrome agent, never undefined or a phone.
+  const fallback = spaces.userAgentFor();
+  assert.ok(fallback.startsWith('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), fallback);
+  assert.ok(!/Mobile|Android/.test(fallback), fallback);
 });
 
 test('a page that refused the browser is recognised, and an ordinary page is not', () => {

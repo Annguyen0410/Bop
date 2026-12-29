@@ -147,7 +147,7 @@ function startServer() {
 function writeProfile(userData) {
   fs.mkdirSync(userData, { recursive: true });
   const watch = { enabled: false, minutes: 1, selector: '', require: '', ignore: '', fingerprint: null, lastCheckAt: 0, lastChangeAt: 0, failures: 0 };
-  const space = (id, label, appId, kind, url, patch, enabled = false) => ({ id, label, appId, kind, url, enabled, phoneLayout: kind === 'tasks', watch: { ...watch, ...(patch || {}) } });
+  const space = (id, label, appId, kind, url, patch, enabled = false) => ({ id, label, appId, kind, url, enabled, phoneLayout: false, watch: { ...watch, ...(patch || {}) } });
   // Four spaces, all with a real address and all remembered as open: this is the profile that makes the
   // two claims measurable — the hub must be usable before any page is fetched, and the pages must arrive
   // one at a time rather than all at once.

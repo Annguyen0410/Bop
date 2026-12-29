@@ -706,14 +706,8 @@ const PARTITION_PREFIX = 'persist:bop-';
 /** Keep the embedded AI browser's real Electron identity; those providers can refuse embedded sign-in. */
 function agentFor(space) {
   if (space?.kind === 'ai') return null;
-  return spaces.userAgentFor(space, { chrome: process.versions.chrome, platform: process.platform });
-}
-
-function applyLayoutMode(id) {
-  const view = spaceViews.get(id);
-  const space = spaces.accountFor(state, id);
-  const agent = space && agentFor(space);
-  if (view && agent) view.webContents.setUserAgent(agent);
+  // Every non-AI space is locked to the desktop Chrome agent; there is no mobile-site mode any more.
+  return spaces.userAgentFor({ chrome: process.versions.chrome, platform: process.platform });
 }
 
 /**
@@ -1302,8 +1296,14 @@ function spaceView(id) {
     event.preventDefault();
     holdNavigation(id, url, contents, openSpaceId === id || (!!shellWindow && shellWindow.isVisible()));
   });
-  contents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-    if (!mainFrame || inPlace) return;
+  contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+    // In-page navigation is remembered as it starts, so single-page apps that only push or replace
+    // history are covered even before their next load event. Last-page memory is locked on.
+    if (mainFrame && inPlace) {
+      rememberLastUrl(id, url);
+      return;
+    }
+    if (!mainFrame) return;
     cacheLastUsed.set(id, Date.now());
     failedLoad = false;
     const monitor = monitorFor(id);
@@ -1541,8 +1541,8 @@ function createShellWindow() {
  * page is served from disk and has no address to compare — the page already in the view is the page
  * being asked about. A blank view has no URL, so the "no empty pane" rule below still holds.
  */
-function openTargetFor(space, options = {}) {
-  const target = spaces.openTarget(space, options);
+function openTargetFor(space) {
+  const target = spaces.openTarget(space);
   if (!target.error || !SMOKE) return target;
   const view = spaceViews.get(space.id);
   const url = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
@@ -1779,9 +1779,9 @@ function restoreRememberedSpaces() {
 function loadSpaceInBackground(id, source = 'open') {
   const space = spaces.accountFor(state, id);
   if (!space) return null;
-  // Reopening, restoring or waking a space goes back to the page it was last showing; the watcher
-  // still reads the space's own address, because that is the page it was asked to watch.
-  const target = openTargetFor(space, { resume: source !== 'watch' });
+  // Last-page memory is locked on for every path, including the watcher: reopening, restoring, waking
+  // and watching all return to the page the space was last showing.
+  const target = openTargetFor(space);
   if (target.error) return null;
   const view = spaceView(id);
   if (!view) return null;
@@ -1816,7 +1816,7 @@ function openSpace(id, threadUrl) {
   // space that is already asleep has to reach the conversation the same way when it wakes.
   if (threadUrl) pendingThreads.set(id, threadUrl);
   cacheLastUsed.set(id, Date.now());
-  const target = openTargetFor(space, { resume: true });
+  const target = openTargetFor(space);
   if (target.error) {
     // Close whatever pane is open: the user asked for this space, and leaving the previous one on screen
     // under the dialog would read as "it opened the wrong account". A refusal shows the hub instead.
@@ -2213,9 +2213,10 @@ function rememberThread(id, url) {
 let lastUrlSaveTimer = null;
 /**
  * Remembers the page a space is on so reopening it later does not throw the user back to its home
- * page. The write is coalesced: a single-page app fires navigation events in bursts, and the settings
- * file is encrypted, so one save a second is plenty. The state itself changes immediately, which is
- * what quit and sleep paths save.
+ * page. This is locked on: every main-frame load, redirect and in-page navigation (history.pushState,
+ * replaceState, hash changes) fires this, and no setting turns it off. The write is coalesced: a
+ * single-page app fires navigation events in bursts, and the settings file is encrypted, so one save
+ * a second is plenty. The state itself changes immediately, which is what quit and sleep paths save.
  */
 function rememberLastUrl(id, url) {
   const next = spaces.setLastUrl(state, id, url);
@@ -2420,10 +2421,7 @@ function notePreview(note) {
 
 function snapshot() {
   return {
-    spaces: state.spaces.map((space) => ({
-      ...space,
-      defaultPhoneLayout: spaces.defaultPhoneLayout(spaces.appOrDefault(space.appId), space.kind),
-    })),
+    spaces: state.spaces.map((space) => ({ ...space })),
     notes: (state.notes || []).map(notePreview),
     notesSync: { enabled: state.notesEnabled, running: !!notesServer, error: notesSyncError,
       token: state.notesToken || '', port: notesSync.PORT, addresses: notesSync.localAddresses(),
@@ -2435,7 +2433,6 @@ function snapshot() {
     liveSlots: liveGrid.slots(),
     enabled: spaces.enabledSpaces(state).map((space) => ({
       ...space,
-      defaultPhoneLayout: spaces.defaultPhoneLayout(spaces.appOrDefault(space.appId), space.kind),
       accent: spaces.hexColor(space.appId),
       vip: space.vip === true,
       hosts: spaces.hostsFor(space),
@@ -2471,7 +2468,6 @@ function snapshot() {
     bubbleAvatar: bubblePrefs().avatar || '',
     bubbleSizes: spaces.BUBBLE_SIZES,
     bubbleDoubleClick: spaces.BUBBLE_DOUBLE_CLICK,
-    defaultPhoneLayout: spaces.DEFAULT_PHONE_LAYOUT,
     watchWhileRunning: state.watchWhileRunning,
     messageSound: state.messageSound,
     keepPagesAlive: state.keepPagesAlive !== false,
@@ -2864,16 +2860,6 @@ function registerIpc() {
     saveSettings(); layout(); broadcast(); return { ok: true };
   });
   ipcMain.handle('bop:set-watch', (_event, id, patch) => { state = spaces.setWatch(state, id, patch); saveSettings(); broadcast(); return { ok: true, space: spaces.accountFor(state, id) }; });
-  ipcMain.handle('bop:set-phone-layout', (_event, id, on) => {
-    state = spaces.setPhoneLayout(state, id, on === true);
-    saveSettings();
-    applyLayoutMode(id);
-    // The layout is picked while the page is being served, so the switch only takes effect on a reload.
-    const view = spaceViews.get(id);
-    if (view) view.webContents.reload();
-    broadcast();
-    return { ok: true, space: spaces.accountFor(state, id) };
-  });
   ipcMain.handle('bop:set-preference', async (_event, key, value) => {
     if (key === 'theme' && ['system', 'light', 'dark'].includes(value)) state = { ...state, theme: value };
     if (key === 'notesSync') {
@@ -3763,39 +3749,27 @@ async function smokeRun() {
   }
   if (menuOffCentre > 1) throw new Error(`the space menu is not centred: ${JSON.stringify(menuSpot)}`);
 
-  // 5b. Fitting the pane. A space must be served the layout that fits the width it actually has, so this
-  //     is measured from the page's own `navigator.userAgent` rather than from the setting: a switch that
-  //     never reached the engine would pass a model-only check and fail here.
+  // 5b. Desktop-site lock. Every space must ask for the desktop website, measured from the page's own
+  //     `navigator.userAgent` rather than from the setting: the mobile-site switch was removed, so the
+  //     engine itself must never send phone markers.
   const fitId = 'D';
   state = spaces.enableSlot(state, fitId, { appId: 'custom', kind: 'tasks', label: 'Fit test' });
   const fitView = spaceView(fitId);
   const uaPath = path.join(SMOKE_OUT, 'ua.html'); // Also the \"loads normally\" fixture for step 5e.
   fs.writeFileSync(uaPath, '<!doctype html><title>UA</title><body>ua</body>');
-  const readAgent = async () => {
-    await fitView.webContents.loadFile(uaPath);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    return String(await fitView.webContents.executeJavaScript('navigator.userAgent', true));
-  };
-  const phoneSeen = await readAgent();
-  const defaultedToPhone = spaces.accountFor(state, fitId).phoneLayout === true;
-  state = spaces.setPhoneLayout(state, fitId, false);
-  applyLayoutMode(fitId);
-  const desktopSeen = await readAgent();
-  state = spaces.setPhoneLayout(state, fitId, true);
-  applyLayoutMode(fitId);
-  const phoneAgain = await readAgent();
+  await fitView.webContents.loadFile(uaPath);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const desktopSeen = String(await fitView.webContents.executeJavaScript('navigator.userAgent', true));
   const isPhone = (agent) => /Android/.test(agent) && /Mobile/.test(agent);
   // A site that is told the browser is Electron is a site that may refuse to serve at all — measured
   // against app.usercrowd.com, which answered an "unsupported browser" page for the Electron default
   // and its sign-in page for the same engine asked as Chrome. The agents are asserted clean here, not
   // only in the unit test, because this is the string the engine actually sends.
   const names = (agent) => /electron|bop\//i.test(agent);
-  const agents = { phone: phoneSeen, desktop: desktopSeen, phoneAgain };
-  record('phone-layout', JSON.stringify({ defaultedToPhone, phone: isPhone(phoneSeen), desktop: isPhone(desktopSeen), switchedBack: isPhone(phoneAgain), agents, namesTheApp: Object.fromEntries(Object.entries(agents).map(([key, agent]) => [key, names(agent)])) }));
-  if (!defaultedToPhone) throw new Error('a new space must default to the layout that fits');
-  if (!isPhone(phoneSeen)) throw new Error(`the pane did not ask for the mobile site: ${phoneSeen}`);
-  if (isPhone(desktopSeen)) throw new Error(`the desktop site was still requested as a phone: ${desktopSeen}`);
-  if (!isPhone(phoneAgain)) throw new Error('switching back to the mobile site did not take effect');
+  const agents = { desktop: desktopSeen };
+  record('phone-layout', JSON.stringify({ desktop: !isPhone(desktopSeen), lockedDesktop: spaces.accountFor(state, fitId).phoneLayout === false, agents, namesTheApp: Object.fromEntries(Object.entries(agents).map(([key, agent]) => [key, names(agent)])) }));
+  if (spaces.accountFor(state, fitId).phoneLayout !== false) throw new Error('a space is not locked to the desktop site');
+  if (isPhone(desktopSeen)) throw new Error(`the pane asked for the mobile site: ${desktopSeen}`);
   if (!desktopSeen.includes(String(process.versions.chrome).split('.')[0])) throw new Error('the desktop agent lost the real engine version');
   for (const [key, agent] of Object.entries(agents)) {
     if (names(agent)) throw new Error(`the ${key} agent still names Bop or Electron, which is what lets a site refuse to serve it: ${agent}`);

@@ -298,13 +298,12 @@ function pageAllowed(space, url) {
  * would have used to fix it. So there is exactly one place that decides whether a space has a page to
  * show, and the app refuses the rest out loud instead of drawing a blank.
  */
-function openTarget(space, options = {}) {
+function openTarget(space) {
   if (!space) return { url: '', error: 'That space does not exist any more.' };
-  // Reopening, waking or restoring a space goes back to the page it was last showing, not its home
-  // page: closing a pane or switching sections must not throw away where the user was. The saved
-  // address is only used while it is still allowed for this space; anything else falls back to home.
-  const resumed = options.resume === true && typeof space.lastUrl === 'string' && space.lastUrl
-    ? space.lastUrl : '';
+  // Last-page memory is locked on: every open, wake, restore and watch returns to the page the space
+  // was last showing, never to its home page, as long as the stored address is still allowed. There is
+  // no option that turns this off; an invalid stored value falls back to home.
+  const resumed = typeof space.lastUrl === 'string' ? space.lastUrl : '';
   const url = resumed && pageAllowed(space, resumed) ? resumed : homeFor(space);
   if (!url) {
     return {
@@ -327,16 +326,10 @@ const DEFAULT_SLOTS = ['A', 'B'];
  * every repair gate below — a file whose version falls under a gate is "repaired" on read, and a gate
  * above this number would therefore throw the user's own choice away on every single launch.
  */
-const STATE_VERSION = 9;
+const STATE_VERSION = 10;
 /** The version that lowered the default live-page budget to one page; see [DEFAULT_LIVE_LIMIT]. */
 const LIVE_LIMIT_VERSION = 7;
-/** The version that moved mailboxes off the legacy mobile build; see [defaultPhoneLayout]. */
-const MAIL_LAYOUT_VERSION = 6;
-/** The version that moved UserTesting off its phone web page, which only offers the mobile app; see [defaultPhoneLayout]. */
-const USERTESTING_LAYOUT_VERSION = 9;
 const BUBBLE_VERSION = 3;
-/** The version that introduced per-kind layouts; a file older than this gets its layout repaired once. */
-const LAYOUT_VERSION = 2;
 /** The version that lowered the default HTTP-cache budget to 64 MB; see [DEFAULT_CACHE_BUDGET_MB]. */
 const CACHE_BUDGET_VERSION = 8;
 const DEFAULT_WATCH_MINUTES = 10;
@@ -347,69 +340,29 @@ const CACHE_BUDGET_MB = [64, 128, 256, 512];
 const DEFAULT_CACHE_BUDGET_MB = 64;
 
 /**
- * A space asks for the *phone* layout by default. The pane Bop gives a space is narrow on purpose —
- * narrower than most desktop sites are designed for — and a wide layout is where a page's own dialog
- * ends up with its close button outside the visible area. The mobile site is the one built to fit an
- * arbitrary width, so it stays the default for task panels, and `phoneLayout: true` can be picked by
- * hand for any space.
+ * Every space is locked to the desktop website. The per-space mobile-site switch was removed because
+ * a phone layout could be served instead of the page the space exists for (messaging sites have no
+ * messages view there, and task panels such as UserTesting only show an app-download prompt). The
+ * `phoneLayout` field stays in the saved shape as a permanent `false` so older files normalize cleanly.
+ * AI spaces still keep the real embedded browser identity; see [agentFor] in main.js.
  */
-const DEFAULT_PHONE_LAYOUT = true;
 
 /**
- * What a *new* space starts on, per kind.
+ * What a site is told about the browser it is talking to. Always the desktop Chrome agent.
  *
- * A mailbox belongs with the messaging apps here rather than with the task panels: Gmail, Outlook and
- * the rest serve their modern web app to a desktop user agent and their *older* mobile web build to a
- * phone one, so the phone layout is the dated interface, not the fitted one. The mobile site stays one
- * switch away in Edit for a pane that really is too narrow.
- *
- * A messaging service's mobile website is not its messages page. Measured with the phone user agent
- * this build used for every space (see docs/desktop.md): `tiktok.com/messages` is replaced by the For
- * You feed, `web.whatsapp.com` answers with its `/mobile/` landing page, Snapchat sends a mobile
- * landing page, and `web.skype.com` refuses the browser outright. None of those pages shows a chat or
- * can raise a message alert, which is the one thing a `social` space exists for — so social spaces
- * start on the desktop site. Task panels keep the phone layout: they are dashboards built to be tapped
- * and their mobile form fits the narrow pane — except UserTesting, whose mobile website ends at a page
- * telling the visitor to download the phone app instead of showing the tester dashboard. UserTesting
- * therefore starts on the desktop site too; the phone layout stays one switch away in Edit. AI spaces
- * use their normal responsive layout; sign-in providers that reject embedded browsers must use the
- * explicit system-browser fallback.
- */
-const DESKTOP_TASK_APPS = new Set(['usertesting']);
-function defaultPhoneLayout(app, kind) {
-  const resolved = KINDS.includes(kind) ? kind : (app && KINDS.includes(app.kind) ? app.kind : DEFAULT_KIND);
-  // AI providers can reject embedded browsers regardless of layout. Keep the responsive layout and
-  // expose the system-browser fallback; do not change the browser identity to imply support.
-  if (resolved === 'ai') return true;
-  // Task panels are dashboards built to fit any width, so they keep the phone layout; a panel whose
-  // mobile site is only an app-download prompt (UserTesting) starts on the desktop site instead.
-  if (resolved !== 'tasks') return false;
-  return !(app && DESKTOP_TASK_APPS.has(app.id));
-}
-
-/**
- * What a site is told about the browser it is talking to.
- *
- * Neither agent may carry the words `Electron` or `Bop`. Measured on 0.1.5 against
+ * The agent may never carry the words `Electron` or `Bop`. Measured on 0.1.5 against
  * `app.usercrowd.com` (a real task panel, and the site this app exists for): with the Electron default
  * agent the site answered `https://app.usercrowd.com/unsupported_browser` — "Sorry, you can't use
  * UserCrowd on this version of Electron" — while the very same engine, asked as Chrome, served its
  * sign-in page. A site that refuses Electron refuses Bop with it, so the platform claim is kept to what
- * the engine actually is, and the only difference between the two agents is the device they claim.
- *
- * `phoneLayout` claims a phone running *this* Chromium, so the site serves the mobile layout — the one
- * built to fit an arbitrary width. The desktop agent claims the desktop it is really running on, for
- * the services whose mobile site has no messages page, and for AI sign-in pages.
+ * the engine actually is.
  */
-function userAgentFor(space, environment = {}) {
+function userAgentFor(environment = {}) {
   const version = String(environment.chrome || '0');
-  if (space && space.phoneLayout === false) {
-    const system = environment.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7'
-      : environment.platform === 'linux' ? 'X11; Linux x86_64'
-        : 'Windows NT 10.0; Win64; x64';
-    return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
-  }
-  return `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Mobile Safari/537.36`;
+  const system = environment.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7'
+    : environment.platform === 'linux' ? 'X11; Linux x86_64'
+      : 'Windows NT 10.0; Win64; x64';
+  return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
 }
 
 /**
@@ -563,7 +516,7 @@ function defaultState() {
   return {
     version: STATE_VERSION,
     spaces: DEFAULT_SLOTS.map((id) => ({
-              id, label: `Account ${id}`, appId: DEFAULT_APP_ID, kind: DEFAULT_KIND, url: '', lastUrl: '', extraHosts: [], vip: false, phoneLayout: defaultPhoneLayout(appOrDefault(DEFAULT_APP_ID), DEFAULT_KIND), watch: watchDefaults(),
+      id, label: `Account ${id}`, appId: DEFAULT_APP_ID, kind: DEFAULT_KIND, url: '', lastUrl: '', extraHosts: [], vip: false, phoneLayout: false, watch: watchDefaults(),
     })),
     slots: [...DEFAULT_SLOTS],
     loadedSlots: [], // Only pages the user opened are restored; new spaces do not silently sign in.
@@ -638,7 +591,7 @@ function enableSlot(state, id, options = {}) {
     url: typeof options.url === 'string' ? options.url : '',
     lastUrl: '',
     vip: false,
-    phoneLayout: options.phoneLayout == null ? defaultPhoneLayout(app, kind) : options.phoneLayout !== false,
+    phoneLayout: false,
     extraHosts: normalizeExtraHosts(options.extraHosts),
     watch: watchDefaults(),
   };
@@ -692,10 +645,9 @@ function selectApp(state, id, appId, options = {}) {
     spaces: state.spaces.map((space) => {
       if (space.id !== id) return space;
       const kind = KINDS.includes(options.kind) ? options.kind : app.kind;
-      // A change of kind moves the space between the hub's groups, so its layout follows the new
-      // group's default. Picking another app inside the same group leaves the user's layout alone.
       // A different app is a different site, so the saved last page belongs to the old one and goes.
-      return { ...space, appId, kind, lastUrl: appId === space.appId ? (space.lastUrl || '') : '', phoneLayout: kind === space.kind ? space.phoneLayout : defaultPhoneLayout(app, kind) };
+      // Every space stays locked to the desktop site regardless of the app or group.
+      return { ...space, appId, kind, lastUrl: appId === space.appId ? (space.lastUrl || '') : '', phoneLayout: false };
     }),
   };
 }
@@ -755,19 +707,6 @@ function setLastUrl(state, id, url) {
   const value = normalizeLastUrl(raw, space);
   if (!value || space.lastUrl === value) return state;
   return { ...state, spaces: state.spaces.map((entry) => (entry.id === id ? { ...entry, lastUrl: value } : entry)) };
-}
-
-// ---------------------------------------------------------------------------------------------
-// Fit and layout. On both builds the web screen must fit whatever screen it is given, so the phone
-// layout is a property of a space rather than a global setting: one panel can keep its desktop form
-// while everything else fits.
-// ---------------------------------------------------------------------------------------------
-function setPhoneLayout(state, id, on) {
-  if (!state.slots.includes(id)) return state;
-  return {
-    ...state,
-    spaces: state.spaces.map((space) => (space.id === id ? { ...space, phoneLayout: on === true } : space)),
-  };
 }
 
 function setWatch(state, id, patch) {
@@ -898,10 +837,8 @@ function webAlert(space, payload) {
 function normalize(raw) {
   const base = defaultState();
   if (!raw || typeof raw !== 'object') return base;
-  // A file written before 0.1.3 carries version 1 and the phone layout it defaulted to for every
-  // space. Social spaces are moved to the desktop site once here: their mobile pages have no messages
-  // UI at all (see [defaultPhoneLayout]), so a stored `true` for one is that old default, not a choice.
-  // From version 2 on, the stored value is whatever the user or the picker chose.
+  // Version 10 locks every space to the desktop website: any stored `phoneLayout: true` from older
+  // versions is repaired on read, and no caller can set it back.
   const version = Number.isFinite(Number(raw.version)) ? Number(raw.version) : 1;
   const seen = new Set();
   const spaces = [];
@@ -911,18 +848,6 @@ function normalize(raw) {
     seen.add(id);
     const app = appOrDefault(entry && entry.appId);
     const kind = KINDS.includes(entry && entry.kind) ? entry.kind : app.kind;
-    // An entry that never recorded a layout — a file from before the field, or a hand edit — follows its
-    // kind's default instead of guessing.
-    const storedLayout = !entry || entry.phoneLayout === undefined || entry.phoneLayout === null
-      ? defaultPhoneLayout(app, kind)
-      : entry.phoneLayout !== false;
-    // A mailbox saved before [MAIL_LAYOUT_VERSION] carries the old "phone fits the pane" default, not a
-    // choice the user made — and that default is Gmail's and Outlook's legacy mobile web client. Those
-    // spaces are moved to the desktop web app once, here, the same way the social spaces were moved when
-    // their phone pages turned out to have no messages view at all. UserTesting gets the same one-time
-    // repair for its old phone default: its mobile site is only a prompt to install the phone app.
-    const mailLayout = version >= MAIL_LAYOUT_VERSION || kind !== 'mail' ? storedLayout : false;
-    const layout = version >= USERTESTING_LAYOUT_VERSION || app.id !== 'usertesting' ? mailLayout : false;
     spaces.push({
       id,
       label: String((entry && entry.label) || `Account ${id}`).trim().slice(0, 60) || `Account ${id}`,
@@ -934,7 +859,7 @@ function normalize(raw) {
       // plain true/false rather than rejecting the whole space.
       vip: entry.vip === true,
       extraHosts: normalizeExtraHosts(entry && entry.extraHosts),
-      phoneLayout: version >= LAYOUT_VERSION ? layout : (kind === 'social' ? false : layout),
+      phoneLayout: false,
       watch: normalizeWatch(entry && entry.watch),
     });
   }
@@ -942,7 +867,7 @@ function normalize(raw) {
     if (!seen.has(id)) {
       seen.add(id);
       spaces.push({ id, label: `Account ${id}`, appId: DEFAULT_APP_ID, kind: DEFAULT_KIND, url: '', lastUrl: '', extraHosts: [], vip: false,
-        phoneLayout: defaultPhoneLayout(appOrDefault(DEFAULT_APP_ID), DEFAULT_KIND), watch: watchDefaults() });
+        phoneLayout: false, watch: watchDefaults() });
     }
   }
   const stored = Array.isArray(raw.slots) ? raw.slots : DEFAULT_SLOTS;
@@ -1007,14 +932,9 @@ module.exports = {
   DEFAULT_KIND,
   DEFAULT_SLOTS,
   STATE_VERSION,
-  LAYOUT_VERSION,
-  MAIL_LAYOUT_VERSION,
-  USERTESTING_LAYOUT_VERSION,
   DEFAULT_WATCH_MINUTES,
   MIN_WATCH_MINUTES,
   MAX_WATCH_MINUTES,
-  DEFAULT_PHONE_LAYOUT,
-  defaultPhoneLayout,
   userAgentFor,
   browserRefusal,
   MAX_PHRASE,
@@ -1076,7 +996,6 @@ module.exports = {
   normalizeLastUrl,
   setLastUrl,
   setVip,
-  setPhoneLayout,
   setWatch,
   normalize,
   addAlert,

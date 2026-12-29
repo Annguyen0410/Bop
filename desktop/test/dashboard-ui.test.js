@@ -59,7 +59,6 @@ function snapshot(overrides) {
     bubbleAvatar: '',
     bubbleSizes: [48, 64, 80],
     bubbleDoubleClick: ['menu', 'toggle'],
-    defaultPhoneLayout: false,
     watchWhileRunning: true,
     messageSound: true,
     keepPagesAlive: true,

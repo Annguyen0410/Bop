@@ -3,6 +3,22 @@
 All notable changes to Bop are documented here. Releases are published on
 [GitHub](https://github.com/Annguyen0410/Bop/releases).
 
+## [2.6.4] — 2026-12-29
+
+Desktop feature locks and Desktop icon cleanup.
+
+- Every desktop space is now locked to the desktop website. The per-space mobile-site selector in
+  Edit and its IPC/preload plumbing are removed; stored `phoneLayout: true` values are repaired to
+  false on read (state version 10), and the browser user agent is always desktop Chrome for non-AI
+  spaces. AI spaces keep their real embedded browser identity.
+- Last-page memory is locked on in real time: every space resumes its last allowed page when opened,
+  woken, restored or watched. Main-frame loads plus in-page navigations (history push/replace and
+  hash changes) update the saved address immediately, and there is no toggle or resume option that
+  can disable it.
+- Local release artifacts stay inside the build folder; the Windows Desktop keeps only the Bop app
+  shortcut pointing at the installed app instead of an extra folder of files.
+- Android APKs rebuilt as 2.6.4 (`versionCode` 19) with no functional changes beyond the version bump.
+
 ## [2.6.3] — 2026-12-28
 
 Desktop last-page fix.

@@ -33,7 +33,6 @@ contextBridge.exposeInMainWorld('bop', {
   setWatch: (id, patch) => ipcRenderer.invoke('bop:set-watch', id, patch),
   // Marks a mailbox/account as VIP: its waiting cards turn the bubble's badge red with white digits.
   setVip: (id, vip) => ipcRenderer.invoke('bop:set-vip', id, vip === true),
-  setPhoneLayout: (id, on) => ipcRenderer.invoke('bop:set-phone-layout', id, on === true),
   // Parallel app spaces: several complete, isolated Bop profiles. See app-spaces.js in main.
   appSpaceCreate: (name) => ipcRenderer.invoke('bop:app-space-create', name),
   appSpaceRename: (id, name) => ipcRenderer.invoke('bop:app-space-rename', id, name),
